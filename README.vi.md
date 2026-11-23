@@ -1,0 +1,291 @@
+# eOTP API
+
+[English](README.md) · Tiếng Việt
+
+eOTP là một API gửi mã OTP qua SMS và Zalo, không cần đăng ký brandname.
+
+Kho này có mọi thứ bạn cần để gọi API eOTP từ mã của mình:
+
+- [`openapi.yaml`](openapi.yaml): mô tả OpenAPI 3.1 của mọi endpoint công khai
+- [`examples/quickstart.sh`](examples/quickstart.sh): trọn luồng bằng `curl` + `jq`
+- [`examples/node/quickstart.mjs`](examples/node/quickstart.mjs): Node.js 18 trở lên, không cần gói ngoài
+- [`examples/python/quickstart.py`](examples/python/quickstart.py): Python 3, chỉ thư viện chuẩn
+
+Tài liệu đầy đủ: https://eotp.com.vn/docs/
+
+## Hai loại khoá
+
+| Khoá | Dạng | Dùng để | Gửi bằng |
+|---|---|---|---|
+| Token tài khoản | `eo_acct_` + 40 ký tự | Quản lý tài khoản: dự án, gửi duyệt, xác minh tên miền, khoá API của dự án, cài đặt, thành viên, xem ví | `Authorization: Bearer eo_acct_…` |
+| API key + API secret của dự án | `eo_live_` + 16 ký tự, `eo_sec_` + 32 ký tự | Gửi và kiểm mã OTP cho một dự án | `X-Api-Key` + `X-Api-Secret` |
+
+URL gốc: `https://eotp.com.vn/api/v1`
+
+Giữ cả hai trên máy chủ của bạn (biến môi trường hoặc kho bí mật). Không đưa vào app điện thoại, JavaScript trên trình duyệt hay kho mã công khai.
+
+## Lấy token tài khoản
+
+1. Đăng nhập https://eotp.com.vn, mở **Hồ sơ ▸ Token tài khoản** (https://eotp.com.vn/app/profile#tokens).
+2. Chọn **Bật token tài khoản**. Token mặc định đang tắt.
+3. Sao chép token ngay: token chỉ hiện một lần.
+
+Mỗi tài khoản có một token tài khoản. **Tạo lại token** cấp token mới và token cũ ngừng hoạt động ngay; **Tắt token tài khoản** thu hồi token. Đổi mật khẩu cũng tắt token.
+
+```bash
+export EOTP_ACCOUNT_TOKEN='eo_acct_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX'
+```
+
+## Bắt đầu nhanh (curl)
+
+Trọn luồng, từ dự án mới tới mã OTP đầu tiên được kiểm. Mỗi bước có lời gọi và phần chính của phản hồi.
+
+```bash
+BASE=https://eotp.com.vn/api/v1
+AUTH="Authorization: Bearer $EOTP_ACCOUNT_TOKEN"
+JSON="Content-Type: application/json"
+```
+
+**1. Đọc tài khoản**
+
+```bash
+curl -s "$BASE/account" -H "$AUTH"
+# {"ok":true,"account":{"id":12,"email":"you@example.com",...},"wallets":[...],...}
+```
+
+**2. Tạo dự án** (`web` kèm `domain`, hoặc `android` / `ios` kèm `store_url`). Mô tả nêu sản phẩm của bạn là gì và dùng OTP thế nào (50 đến 5000 ký tự).
+
+```bash
+curl -s -X POST "$BASE/account/projects" -H "$AUTH" -H "$JSON" -d '{
+  "type": "web",
+  "name": "Example Shop",
+  "description": "Online store for handmade goods. We send a one-time code when a customer signs up and when they log in from a new device.",
+  "domain": "example.com",
+  "privacy_url": "https://example.com/privacy",
+  "terms_url": "https://example.com/terms"
+}'
+# {"ok":true,"project":{"id":12,"code":"PRJ-7K3M9Q","status":"draft",...}}
+```
+
+Dùng `id` (số) hoặc `code` làm `{ref}` ở các lời gọi sau.
+
+**3. Đặt liên kết chính sách** (bỏ qua được nếu đã gửi lúc tạo; chỉ khi `draft` hoặc `rejected`)
+
+```bash
+curl -s -X PUT "$BASE/account/projects/PRJ-7K3M9Q/policy" -H "$AUTH" -H "$JSON" \
+  -d '{"privacy_url":"https://example.com/privacy","terms_url":"https://example.com/terms"}'
+```
+
+**4. Xác minh bạn sở hữu tên miền.** Đọc hướng dẫn, rồi đặt bản ghi DNS TXT hoặc tệp xác minh.
+
+```bash
+curl -s "$BASE/account/projects/PRJ-7K3M9Q/verification" -H "$AUTH"
+# "dns":  {"type":"TXT","name":"_easyotp.example.com","value":"easyotp-verify=..."}
+# "file": {"urls":["https://example.com/.well-known/eotp-verify.txt", ...],"body":"easyotp-verify=...\n"}
+
+curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/verify" -H "$AUTH"
+# {"ok":true,"verified":true,"method":"dns_txt",...}
+# Chưa thấy: "verified":false kèm "detail" và "retry_in" (số giây trước lần kiểm kế)
+```
+
+**5. Gửi duyệt.** Mặc định AI rà soát ngay (lời gọi có thể mất 25 đến 45 giây). Gửi `{"wait": false}` để trả về ngay và đọc kết quả sau.
+
+```bash
+curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/submit" -H "$AUTH" -H "$JSON" -d '{"wait":true}'
+# {"ok":true,"project":{...},"review":{"ran":true,"status":"approved","reasons":[]}}
+# Thiếu điều kiện: 409 {"error":"requirements","items":[{"key":"ownership","ok":false,"label":"Verify domain ownership"}]}
+```
+
+**6. Đọc kết quả**
+
+```bash
+curl -s "$BASE/account/projects/PRJ-7K3M9Q" -H "$AUTH"
+# "project":{"status":"approved"|"pending_review"|"manual_review"|"rejected",...}
+# "review":{"status":"rejected","reasons":["Missing pricing page"],...}
+```
+
+**7. Nộp lại sau khi bị từ chối.** Chỉ gửi phần đã đổi; `wait` dùng như khi gửi duyệt. Gửi duyệt và nộp lại dùng chung mức 3 lần / 24 giờ / dự án.
+
+```bash
+curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/resubmit" -H "$AUTH" -H "$JSON" \
+  -d '{"description":"Online store for handmade goods. Customers receive a one-time code at sign up and at checkout. Pricing: https://example.com/pricing"}'
+```
+
+**8. Lấy API key và API secret của dự án** (dự án đã duyệt). Secret chỉ có trong phản hồi này. Dự án đã có khoá thì lời gọi này cấp **secret mới** và secret cũ ngừng hoạt động ngay.
+
+```bash
+curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/api_credentials" -H "$AUTH"
+# {"ok":true,"api_key":"eo_live_XXXXXXXXXXXXXXXX","api_secret":"eo_sec_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","rotated":false,...}
+
+export EOTP_API_KEY='eo_live_XXXXXXXXXXXXXXXX'
+export EOTP_API_SECRET='eo_sec_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX'
+```
+
+**9. Gửi mã OTP đầu tiên.** Dùng số dạng E.164.
+
+```bash
+curl -s -X POST "$BASE/otp/send" \
+  -H "X-Api-Key: $EOTP_API_KEY" -H "X-Api-Secret: $EOTP_API_SECRET" -H "$JSON" \
+  -d '{"phone":"+15550100"}'
+# {"ok":true,"request_id":"3f9a1c0e8b7d4a26b5e0c9d18f2a7b64","status":"queued","expires_in":300,"cost":5,"currency":"USD",...}
+```
+
+**10. Kiểm mã người dùng nhập**
+
+```bash
+curl -s -X POST "$BASE/otp/verify" \
+  -H "X-Api-Key: $EOTP_API_KEY" -H "X-Api-Secret: $EOTP_API_SECRET" -H "$JSON" \
+  -d '{"request_id":"3f9a1c0e8b7d4a26b5e0c9d18f2a7b64","code":"123456"}'
+# {"ok":true,"verified":true}
+# Sai mã: 400 {"ok":false,"error":"wrong_code","attempts_left":4}
+```
+
+Chạy cùng luồng bằng các tệp trong [`examples/`](examples/):
+
+```bash
+export EOTP_ACCOUNT_TOKEN='eo_acct_…'
+export EOTP_DOMAIN='example.com'
+bash examples/quickstart.sh                 # tài khoản, dự án, chính sách, xác minh (không gửi duyệt)
+bash examples/quickstart.sh --project PRJ-7K3M9Q --submit --credentials --send-to +15550100
+bash examples/quickstart.sh --help
+```
+
+`--credentials` lưu API key và API secret vào `.env` (quyền 600, không ghi đè; `.env` nằm trong `.gitignore`). Không có `--submit` thì các tệp ví dụ không gửi duyệt dự án.
+
+## Endpoint
+
+Mọi endpoint tài khoản dùng `Authorization: Bearer eo_acct_…`. `{ref}` là id hoặc mã dự án (`PRJ-XXXXXX`); `{id}` là id thành viên.
+
+### Tài khoản
+
+| Phương thức | Đường | Mô tả |
+|---|---|---|
+| GET | `/account` | Hồ sơ, ví, gói tặng và lượng đã dùng |
+| PATCH | `/account` | Đổi `full_name` (email, số điện thoại, mật khẩu đổi trên cổng) |
+| PUT | `/account/currency` | Chọn loại tiền của ví đang dùng |
+| POST | `/account/tier3_requests` | Yêu cầu gói UNLIMITED |
+
+### Ví
+
+| Phương thức | Đường | Mô tả |
+|---|---|---|
+| GET | `/account/wallet` | Số dư các ví và cảnh báo số dư thấp |
+| GET | `/account/wallet/transactions` | Giao dịch ví (`from`, `to`, `page`, `per_page`) |
+| PUT | `/account/wallet/low_balance_alert` | Bật / tắt cảnh báo số dư thấp |
+| GET | `/account/topups` | Lệnh nạp tiền (chỉ đọc) |
+| POST | `/account/topups` | Luôn `403 topup_not_allowed`: nạp tiền thực hiện trên cổng eOTP |
+| POST | `/account/promo/check` | Luôn `403 topup_not_allowed`: nạp tiền thực hiện trên cổng eOTP |
+
+### Dự án
+
+| Phương thức | Đường | Mô tả |
+|---|---|---|
+| GET | `/account/projects` | Danh sách dự án |
+| POST | `/account/projects` | Tạo dự án (nháp) |
+| GET | `/account/projects/{ref}` | Dự án kèm điều kiện, kết quả duyệt, xác minh, cài đặt, lượng dùng |
+| POST | `/account/projects/{ref}/submit` | Gửi duyệt dự án nháp (`wait`) |
+| POST | `/account/projects/{ref}/resubmit` | Nộp lại dự án bị từ chối |
+| POST | `/account/projects/{ref}/manual_review_request` | Đề nghị đội eOTP duyệt tay |
+| PUT | `/account/projects/{ref}/policy` | Đặt liên kết chính sách quyền riêng tư và điều khoản |
+| POST | `/account/projects/{ref}/domain_from_store` | App: đọc website nhà phát triển từ trang cửa hàng |
+| GET | `/account/projects/{ref}/verification` | Hướng dẫn và trạng thái xác minh tên miền |
+| POST | `/account/projects/{ref}/verify` | Kiểm xác minh tên miền ngay |
+| PATCH | `/account/projects/{ref}/settings` | Đổi cài đặt gửi (đã duyệt) |
+| POST | `/account/projects/{ref}/api_credentials` | Lấy API key và API secret mới (đã duyệt) |
+| POST | `/account/projects/{ref}/api_key/rotate` | Thay API key (đã duyệt) |
+| PUT | `/account/projects/{ref}/test_mode` | Bật / tắt chế độ thử (đã duyệt) |
+| PUT | `/account/projects/{ref}/embed` | Chọn kiểu nút nhúng (đã duyệt) |
+| PUT | `/account/projects/{ref}/integration_mode` | Web: `popup` hoặc `button` (đã duyệt) |
+| GET | `/account/projects/{ref}/callback_secret` | Khoá kiểm chữ ký callback (đã duyệt) |
+| GET | `/account/projects/{ref}/logs` | Nhật ký yêu cầu OTP, JSON hoặc CSV (đã duyệt) |
+
+### Thành viên
+
+| Phương thức | Đường | Mô tả |
+|---|---|---|
+| GET | `/account/members` | Thành viên và lời mời đang chờ |
+| POST | `/account/members` | Mời thành viên (`read` hoặc `edit`) |
+| POST | `/account/members/{id}/resend` | Gửi lại lời mời đang chờ |
+| PATCH | `/account/members/{id}` | Đổi vai thành viên |
+| DELETE | `/account/members/{id}` | Gỡ thành viên hoặc huỷ lời mời |
+| GET | `/account/activity` | Nhật ký hoạt động của tài khoản |
+
+### OTP
+
+Các endpoint này dùng khoá của dự án `X-Api-Key` + `X-Api-Secret` (hoặc `Authorization: Bearer <api_key>:<api_secret>`). `/pricing` không cần khoá.
+
+| Phương thức | Đường | Mô tả |
+|---|---|---|
+| POST | `/otp/send` | Gửi mã OTP tới một số điện thoại |
+| POST | `/otp/verify` | Kiểm mã người dùng nhập |
+| GET | `/otp/status` | Trạng thái gửi của một yêu cầu (`request_id`) |
+| GET | `/project` | Dự án của API key: trạng thái, gói, lượng dùng, số dư ví |
+| GET | `/pricing` | Bảng giá công khai, các gói và các nước được hỗ trợ |
+
+## Quy ước
+
+- Thân yêu cầu là JSON (`Content-Type: application/json`). Phản hồi là JSON.
+- Thành công: `{"ok": true, ...}`. Lỗi: `{"ok": false, "error": "<mã>", "message": "<câu tiếng Anh>", ...}`. Xử lý theo `error`; `message` có thể đổi.
+- Mốc thời gian là Unix giây (UTC).
+- Tiền là số nguyên ở đơn vị nhỏ nhất của loại tiền trong ví (ví dụ cent), luôn kèm trường `currency`. Mỗi loại tiền là một ví riêng.
+- Giá và hạn mức gói thay đổi theo thời gian: đọc từ `GET /api/v1/pricing` hoặc trang giá thay vì viết cứng.
+
+## Mã lỗi
+
+### API tài khoản
+
+| HTTP | `error` | Ý nghĩa |
+|---|---|---|
+| 400 | `bad_request` | Thân không phải JSON hợp lệ |
+| 400 | `invalid_email`, `invalid_role` | Email hoặc vai thành viên không hợp lệ |
+| 401 | `invalid_token` | Token tài khoản thiếu, sai, đã tắt hoặc đã tạo lại |
+| 403 | `account_not_active` | Tài khoản bị khoá hoặc đã xoá |
+| 403 | `email_not_verified`, `phone_not_verified` | Xác minh email / số điện thoại trên cổng trước |
+| 403 | `topup_not_allowed` | Nạp tiền thực hiện trên cổng eOTP |
+| 403 | `project_locked` | Dự án bị eOTP khoá |
+| 403 | `forbidden` | Tài khoản chưa đủ cấp (xem `required_tier`) |
+| 404 | `not_found` | Đường lạ, hoặc dự án / thành viên không tồn tại hay thuộc tài khoản khác |
+| 405 | `method_not_allowed` | Sai phương thức; xem header `Allow` |
+| 409 | `project_not_approved` | Dự án phải được duyệt trước |
+| 409 | `requirements` | Chưa đủ điều kiện gửi duyệt; xem `items` |
+| 409 | `bad_status`, `not_rejected` | Không làm được ở trạng thái hiện tại của dự án (xem `status`) |
+| 409 | `duplicate_project`, `identifier_blocked`, `already_claimed`, `claimed_by_other`, `project_limit` | Website hoặc app không đăng ký được như yêu cầu |
+| 409 | `domain_locked`, `no_domain`, `no_key` | Trạng thái tên miền hoặc khoá chưa cho phép |
+| 409 | `self_invite`, `already_member`, `already_pending` | Thành viên hoặc yêu cầu đã có |
+| 422 | `invalid_input` | Trường không hợp lệ; xem `fields` |
+| 422 | `store_domain_not_found`, `invalid_style`, `style_disabled`, `invalid_mode`, `not_web` | Giá trị không hợp với dự án này |
+| 429 | `too_many_submits`, `too_many`, `too_fast`, `invite_limited`, `rate_limited`, `auth_rate_limited` | Thử lại sau `retry_in` giây |
+| 500 | `server_error` | Lỗi hệ thống; thử lại sau |
+| 503 | `rate_limit_unavailable` | Tạm thời chưa sẵn sàng; thử lại sau ít giây |
+
+### API OTP
+
+| HTTP | `error` | Ý nghĩa |
+|---|---|---|
+| 400 | `invalid_phone` | Số điện thoại không hợp lệ (xem `reason`) |
+| 400 | `country_not_supported`, `channel_not_supported_in_country` | Nước của số nhận chưa mở hoặc tạm chưa có kênh |
+| 400 | `invalid_channel`, `invalid_callback_url` | `channel` hoặc `callback_url` không hợp lệ |
+| 400 | `wrong_code` | Sai mã; xem `attempts_left` |
+| 401 | `invalid_api_key`, `invalid_api_secret`, `legacy_auth_expired` | Kiểm `X-Api-Key` và `X-Api-Secret` |
+| 402 | `insufficient_balance` | Số dư ví không đủ; nạp tiền trên cổng |
+| 403 | `project_not_active` | Dự án chưa duyệt, bị từ chối, tạm ngưng hoặc tài khoản bị khoá |
+| 404 | `not_found` | `request_id` không có hoặc thuộc dự án khác |
+| 410 | `expired` | Mã hết hạn hoặc đã dùng; gửi mã mới |
+| 429 | `too_many_attempts` | Sai 5 lần; gửi mã mới |
+| 429 | `quota_exceeded`, `daily_quota_exceeded` | Đã dùng hết hạn mức gói |
+| 502 | `send_failed` | Nhà mạng hoặc Zalo không nhận tin; không trừ tiền |
+| 503 | `unavailable` | Dịch vụ gửi tạm thời chưa sẵn sàng |
+
+## Nạp tiền
+
+Nạp tiền thực hiện trên cổng eOTP. Token tài khoản đọc được ví, giao dịch và lịch sử nạp, còn `POST /account/topups` và `POST /account/promo/check` luôn trả `403 topup_not_allowed`.
+
+## Liên kết
+
+- Tài liệu API: https://eotp.com.vn/docs/
+- Tài liệu API tài khoản: https://eotp.com.vn/docs/#account-api
+- Giá: `GET https://eotp.com.vn/api/v1/pricing`
+
+## Giấy phép
+
+Ví dụ và tệp OpenAPI trong kho này phát hành theo [Giấy phép MIT](LICENSE).

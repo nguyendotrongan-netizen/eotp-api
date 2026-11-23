@@ -1,0 +1,2027 @@
+openapi: 3.1.0
+info:
+  title: eOTP API
+  version: "1.0.0"
+  summary: Send OTP codes over SMS and Zalo, and run your eOTP account through an API.
+  description: |
+    The eOTP API has two parts:
+
+    * **Account API** (`/account…`): manage your eOTP account with one **account token**
+      (`Authorization: Bearer eo_acct_…`). Create projects, submit them for review, verify domain
+      ownership, get project API keys, change settings, manage members, read wallets and activity.
+      Top-ups are made in the eOTP portal: the two top-up endpoints always return `403 topup_not_allowed`.
+    * **OTP API** (`/otp/send`, `/otp/verify`, `/otp/status`, `/project`): send and verify OTP codes
+      with a project's **API key + API secret** (`X-Api-Key` + `X-Api-Secret`).
+      `/pricing` is public.
+
+    Conventions
+
+    * Request bodies are JSON (`Content-Type: application/json`, UTF-8). Responses are JSON.
+    * Success: `{"ok": true, …}`. Error: `{"ok": false, "error": "<code>", "message": "<English text>", …}`.
+      Handle errors by `error`; `message` may change.
+    * Timestamps are Unix seconds (UTC). Money is an integer in the minor unit of the wallet currency
+      (for example cents) together with a `currency` field.
+    * Call the API from your server only. Never ship an account token or an API secret in a mobile app,
+      browser JavaScript or a public repository.
+
+    Full reference: https://eotp.com.vn/docs/
+  contact:
+    name: eOTP
+    url: https://eotp.com.vn/docs/
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: https://eotp.com.vn/api/v1
+    description: Production
+tags:
+  - name: Account
+    description: Account profile and wallet currency.
+  - name: Wallet
+    description: Wallet balances, transactions, low balance alert and top-up history (read only).
+  - name: Projects
+    description: Create, review, verify and configure projects; issue project API keys.
+  - name: Members
+    description: Workspace members and activity log.
+  - name: OTP
+    description: Send and verify OTP codes with a project API key + API secret.
+  - name: Public
+    description: Endpoints without authentication.
+
+security: []
+
+paths:
+  # ---------------------------------------------------------------- Account
+  /account:
+    get:
+      tags: [Account]
+      operationId: get_account
+      summary: Get the account
+      description: Account profile, wallets, free pack and quota usage.
+      security: [{ accountToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, account, wallets]
+                properties:
+                  ok: { const: true }
+                  account: { $ref: "#/components/schemas/Account" }
+                  wallets:
+                    type: array
+                    items: { $ref: "#/components/schemas/Wallet" }
+                  free_pack:
+                    oneOf:
+                      - $ref: "#/components/schemas/FreePack"
+                      - type: "null"
+                  quota: { $ref: "#/components/schemas/Quota" }
+              example:
+                ok: true
+                account:
+                  id: 12
+                  code: DEV-7K3M9Q
+                  email: you@example.com
+                  full_name: Jane Doe
+                  phone: "+15550100"
+                  email_verified: true
+                  phone_verified: true
+                  currency: USD
+                  tier: 1
+                  tier_name: FREE
+                  created_at: 1795440377
+                wallets:
+                  - { currency: USD, active: true, balance_minor: 1250, balance_main_minor: 1200, balance_bonus_minor: 50 }
+                free_pack: { total: 100, left: 100, expires_at: null, active: true }
+                quota: { today_used: 0, month_used: 0, month_quota: 0 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AccountNotActive" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    patch:
+      tags: [Account]
+      operationId: update_account
+      summary: Update the account name
+      description: |
+        Only `full_name` can be changed here. Sending `email`, `phone`, `password`, `current_password`
+        or `new_password` returns `422 invalid_input`; change those in the eOTP portal.
+      security: [{ accountToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [full_name]
+              properties:
+                full_name: { type: string, minLength: 2, maxLength: 100 }
+            example: { full_name: Jane Doe }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, account]
+                properties:
+                  ok: { const: true }
+                  account: { $ref: "#/components/schemas/Account" }
+              example:
+                ok: true
+                account: { id: 12, code: DEV-7K3M9Q, email: you@example.com, full_name: Jane Doe, phone: "+15550100", email_verified: true, phone_verified: true, currency: USD, tier: 1, tier_name: FREE, created_at: 1795440377 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/currency:
+    put:
+      tags: [Account]
+      operationId: set_account_currency
+      summary: Choose the active wallet currency
+      description: |
+        Each currency is a separate wallet; the inactive wallet is kept as is and never converted.
+        Changing the currency turns the low balance alert off (the old threshold is in another unit).
+      security: [{ accountToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currency]
+              properties:
+                currency:
+                  type: string
+                  description: ISO 4217 code of a supported wallet currency (case-insensitive). Currently `VND` or `USD`.
+            example: { currency: USD }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, currency, wallets]
+                properties:
+                  ok: { const: true }
+                  currency: { type: string }
+                  wallets:
+                    type: array
+                    items: { $ref: "#/components/schemas/Wallet" }
+              example:
+                ok: true
+                currency: USD
+                wallets:
+                  - { currency: USD, active: true, balance_minor: 1250, balance_main_minor: 1200, balance_bonus_minor: 50 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  # ---------------------------------------------------------------- Wallet
+  /account/wallet:
+    get:
+      tags: [Wallet]
+      operationId: get_wallet
+      summary: Get wallet balances
+      security: [{ accountToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, currency, wallets, low_balance_alert]
+                properties:
+                  ok: { const: true }
+                  currency: { type: string, description: Active wallet currency. }
+                  wallets:
+                    type: array
+                    items: { $ref: "#/components/schemas/Wallet" }
+                  low_balance_alert: { $ref: "#/components/schemas/LowBalanceAlert" }
+              example:
+                ok: true
+                currency: USD
+                wallets:
+                  - { currency: USD, active: true, balance_minor: 1250, balance_main_minor: 1200, balance_bonus_minor: 50 }
+                low_balance_alert: { enabled: true, threshold: 500, currency: USD }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/wallet/transactions:
+    get:
+      tags: [Wallet]
+      operationId: list_wallet_transactions
+      summary: List wallet transactions
+      description: Newest first. `from` is inclusive, `to` is exclusive.
+      security: [{ accountToken: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: integer, minimum: 0 }, description: Unix seconds (inclusive). }
+        - { name: to, in: query, schema: { type: integer, minimum: 0 }, description: Unix seconds (exclusive). }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Paging"
+                  - type: object
+                    required: [ok, transactions]
+                    properties:
+                      ok: { const: true }
+                      transactions:
+                        type: array
+                        items: { $ref: "#/components/schemas/Transaction" }
+              example:
+                ok: true
+                transactions:
+                  - { id: 31, kind: charge, wallet: main, amount_minor: -5, balance_after_minor: 1245, currency: USD, ref_type: otp_send, ref_id: 881, created_at: 1795440400 }
+                page: 1
+                per_page: 50
+                total: 1
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  /account/wallet/low_balance_alert:
+    put:
+      tags: [Wallet]
+      operationId: set_low_balance_alert
+      summary: Set the low balance alert
+      description: "`threshold` is in the minor unit of the active wallet; required when `enabled` is true."
+      security: [{ accountToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean, description: "Also accepts 0 / 1." }
+                threshold: { type: integer, minimum: 1 }
+            example: { enabled: true, threshold: 500 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, low_balance_alert]
+                properties:
+                  ok: { const: true }
+                  low_balance_alert: { $ref: "#/components/schemas/LowBalanceAlert" }
+              example:
+                ok: true
+                low_balance_alert: { enabled: true, threshold: 500, currency: USD }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  /account/topups:
+    get:
+      tags: [Wallet]
+      operationId: list_topups
+      summary: List top-up orders (read only)
+      description: Newest first. Top-ups themselves are made in the eOTP portal.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Paging"
+                  - type: object
+                    required: [ok, topups]
+                    properties:
+                      ok: { const: true }
+                      topups:
+                        type: array
+                        items: { $ref: "#/components/schemas/Topup" }
+              example:
+                ok: true
+                topups:
+                  - { id: 7, code: TOP-000007, transfer_code: EZOTP7, amount_minor: 2000, bonus_minor: 60, currency: USD, status: confirmed, created_at: 1795433200, expires_at: 1795435000, confirmed_at: 1795433500 }
+                page: 1
+                per_page: 50
+                total: 1
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+    post:
+      tags: [Wallet]
+      operationId: create_topup
+      summary: Create a top-up (not available through the API)
+      description: Always returns `403 topup_not_allowed`. Top-ups are made in the eOTP portal.
+      security: [{ accountToken: [] }]
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/TopupNotAllowed" }
+
+  /account/promo/check:
+    post:
+      tags: [Wallet]
+      operationId: check_promo_code
+      summary: Check a promo code (not available through the API)
+      description: Always returns `403 topup_not_allowed`. Top-ups are made in the eOTP portal.
+      security: [{ accountToken: [] }]
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/TopupNotAllowed" }
+
+  /account/tier3_requests:
+    post:
+      tags: [Account]
+      operationId: create_tier3_request
+      summary: Request the UNLIMITED plan
+      description: eOTP contacts you after the request.
+      security: [{ accountToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, phone_cc, phone, email, company]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                phone_cc: { type: string, pattern: "^\\+[0-9]{1,3}$", description: Country calling code with a leading `+`. }
+                phone: { type: string, pattern: "^[0-9]{6,15}$" }
+                email: { type: string, format: email }
+                company: { type: string, minLength: 2, maxLength: 190 }
+                project_id: { type: integer, description: One of your own projects. }
+                monthly_otp: { type: integer, minimum: 0 }
+                note: { type: string, maxLength: 1000 }
+            example: { name: Jane Doe, phone_cc: "+1", phone: "5550100", email: you@example.com, company: Example Inc, project_id: 15, monthly_otp: 50000, note: Expected launch next month. }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, request]
+                properties:
+                  ok: { const: true }
+                  request: { $ref: "#/components/schemas/Tier3Request" }
+              example:
+                ok: true
+                request: { id: 4, code: BIZ-4K7Q2M, status: pending, created_at: 1795440500 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  # ---------------------------------------------------------------- Members
+  /account/members:
+    get:
+      tags: [Members]
+      operationId: list_members
+      summary: List members and pending invitations
+      description: Active members first, then pending invitations. The account owner is not listed.
+      security: [{ accountToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, members]
+                properties:
+                  ok: { const: true }
+                  members:
+                    type: array
+                    items: { $ref: "#/components/schemas/Member" }
+              example:
+                ok: true
+                members:
+                  - { id: 9, email: teammate@example.com, role: edit, status: active, invited_at: 1795440000, accepted_at: 1795441000 }
+                  - { id: 10, email: new@example.com, role: read, status: invited, invited_at: 1795442000, accepted_at: null }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Members]
+      operationId: invite_member
+      summary: Invite a member
+      description: Inviting an email that already has a pending invitation sends it again.
+      security: [{ accountToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email, maxLength: 190 }
+                role: { type: string, enum: [read, edit] }
+            example: { email: new@example.com, role: edit }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteResult" }
+              example:
+                ok: true
+                member: { id: 10, email: new@example.com, role: edit, status: invited, invited_at: 1795442000, accepted_at: null }
+                resent: false
+                mailed: true
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AccountNotActive" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/members/{id}/resend:
+    post:
+      tags: [Members]
+      operationId: resend_member_invite
+      summary: Resend a pending invitation
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MemberId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteResult" }
+              example:
+                ok: true
+                member: { id: 10, email: new@example.com, role: edit, status: invited, invited_at: 1795442000, accepted_at: null }
+                resent: true
+                mailed: true
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/members/{id}:
+    patch:
+      tags: [Members]
+      operationId: update_member_role
+      summary: Change a member role
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MemberId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [read, edit] }
+            example: { role: read }
+      responses:
+        "200":
+          description: OK (`changed` is false when the role is unchanged)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, member, changed]
+                properties:
+                  ok: { const: true }
+                  member: { $ref: "#/components/schemas/Member" }
+                  changed: { type: boolean }
+              example:
+                ok: true
+                member: { id: 9, email: teammate@example.com, role: read, status: active, invited_at: 1795440000, accepted_at: 1795441000 }
+                changed: true
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+    delete:
+      tags: [Members]
+      operationId: remove_member
+      summary: Remove a member or cancel an invitation
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/MemberId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, id, changed]
+                properties:
+                  ok: { const: true }
+                  id: { type: integer }
+                  changed: { type: boolean }
+              example: { ok: true, id: 9, changed: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /account/activity:
+    get:
+      tags: [Members]
+      operationId: list_activity
+      summary: List account activity
+      description: Actions done through an account token carry `meta.via = "account_token"`.
+      security: [{ accountToken: [] }]
+      parameters:
+        - { name: actor, in: query, schema: { type: integer }, description: Account id of the person who acted. }
+        - { name: type, in: query, schema: { type: string, enum: [all, project, member, topup, wallet, promo, plan, account], default: all } }
+        - { name: period, in: query, schema: { type: string, enum: [7d, 30d, all], default: all } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Paging"
+                  - type: object
+                    required: [ok, activity]
+                    properties:
+                      ok: { const: true }
+                      activity:
+                        type: array
+                        items: { $ref: "#/components/schemas/ActivityEntry" }
+              example:
+                ok: true
+                activity:
+                  - id: 14
+                    created_at: 1795440378
+                    actor: you@example.com
+                    actor_kind: account
+                    actor_account_id: 12
+                    actor_name: Jane Doe
+                    action: wallet.low_balance_alert
+                    label: Set low balance alert
+                    target_type: account
+                    target_id: 12
+                    ip: ""
+                    meta: { enabled: true, threshold: 500, currency: USD, via: account_token }
+                page: 1
+                per_page: 50
+                total: 1
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  # ---------------------------------------------------------------- Projects
+  /account/projects:
+    get:
+      tags: [Projects]
+      operationId: list_projects
+      summary: List projects
+      description: Newest first; deleted projects are not listed.
+      security: [{ accountToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, projects, total]
+                properties:
+                  ok: { const: true }
+                  projects:
+                    type: array
+                    items: { $ref: "#/components/schemas/Project" }
+                  total: { type: integer }
+              example:
+                ok: true
+                projects:
+                  - { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: draft, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: false, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440000, submitted_at: null }
+                total: 1
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Projects]
+      operationId: create_project
+      summary: Create a project (draft)
+      description: |
+        Web projects send `domain`; app projects (`android` | `ios`) send `store_url` instead (the developer
+        website is read from the store page). Unknown keys are ignored. Requires a verified email and phone.
+      security: [{ accountToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectCreate" }
+            examples:
+              web:
+                value:
+                  type: web
+                  name: Example Shop
+                  description: Online store for handmade goods. We send a one-time code when a customer signs up and when they log in from a new device.
+                  domain: example.com
+                  privacy_url: https://example.com/privacy
+                  terms_url: https://example.com/terms
+              android:
+                value:
+                  type: android
+                  name: Example App
+                  description: Mobile app for booking fitness classes. We send a one-time code to confirm the phone number at sign up.
+                  store_url: https://play.google.com/store/apps/details?id=com.example.app
+                  privacy_url: https://example.com/privacy
+                  terms_url: https://example.com/terms
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectResult" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: draft, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: false, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440000, submitted_at: null }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AccountNotActive" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  /account/projects/{ref}:
+    get:
+      tags: [Projects]
+      operationId: get_project
+      summary: Get a project with review, verification, settings and usage
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, project, requirements, review, verification, settings, usage]
+                properties:
+                  ok: { const: true }
+                  project: { $ref: "#/components/schemas/Project" }
+                  requirements:
+                    type: array
+                    items: { $ref: "#/components/schemas/Requirement" }
+                  review: { $ref: "#/components/schemas/Review" }
+                  verification: { $ref: "#/components/schemas/Verification" }
+                  settings: { $ref: "#/components/schemas/ProjectSettings" }
+                  usage: { $ref: "#/components/schemas/Usage" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: draft, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: false, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440000, submitted_at: null }
+                requirements:
+                  - { key: ownership, ok: false, label: Verify domain ownership }
+                  - { key: description, ok: true, label: Products & services compliant }
+                  - { key: policy_links, ok: true, label: Privacy Policy & Terms links }
+                  - { key: unique, ok: true, label: No duplicate project }
+                review: { status: draft, reasons: [], reason_code: null, reviewed_at: null, note: null }
+                verification: { verified: false, verified_at: null, lost: false, methods: [{ method: dns_txt, type: TXT, host: _easyotp, name: _easyotp.example.com, value: easyotp-verify=0000000000 }, { method: http_file, name: eotp-verify.txt, urls: ["https://example.com/.well-known/eotp-verify.txt", "https://example.com/eotp-verify.txt"], body: "easyotp-verify=0000000000\n" }], domain: example.com, file: { name: eotp-verify.txt, path: /.well-known/eotp-verify.txt, paths: [/.well-known/eotp-verify.txt, /eotp-verify.txt], urls: ["https://example.com/.well-known/eotp-verify.txt", "https://example.com/eotp-verify.txt"], body: "easyotp-verify=0000000000\n" }, dns: { type: TXT, host: _easyotp, name: _easyotp.example.com, value: easyotp-verify=0000000000 }, last_checked_at: null, detail: null, retry_in: 0 }
+                settings: { default_channel: sms, otp_ttl: 300, otp_length: 6, otp_code_type: digits, country_iso: SG, popup_max_resend: 3 }
+                usage: { today_used: 0, month_used: 0, month_quota: 100 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /account/projects/{ref}/submit:
+    post:
+      tags: [Projects]
+      operationId: submit_project
+      summary: Submit a draft project for review
+      description: |
+        With `wait` absent or `true`, the automatic review runs right away and the connection is held for
+        25–45 seconds. With `wait: false` the call returns at once (`review.ran: false`); read the result later
+        with `GET /account/projects/{ref}`. Submit and resubmit share a limit of 3 per 24 hours per project.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                wait: { type: boolean, default: true }
+            example: { wait: false }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SubmitResult" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: pending_review, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: https://example.com/privacy, terms_url: https://example.com/terms, locked: false, verified: true, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440100, submitted_at: 1795440100 }
+                review: { ran: false, status: pending_review, reasons: [] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Requirements" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/projects/{ref}/resubmit:
+    post:
+      tags: [Projects]
+      operationId: resubmit_project
+      summary: Resubmit a rejected project
+      description: |
+        Missing keys keep their current value. Changing the domain or store link requires verifying ownership again.
+        `wait` works as in submit.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 200 }
+                description: { type: string, maxLength: 5200 }
+                domain: { type: string, maxLength: 300, description: Web projects. }
+                store_url: { type: string, maxLength: 600, description: App projects. }
+                wait: { type: boolean, default: true }
+            example: { description: "Online store for handmade goods. Customers receive a one-time code at sign up and at checkout. Pricing: https://example.com/pricing", wait: true }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SubmitResult" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: https://example.com/privacy, terms_url: https://example.com/terms, locked: false, verified: true, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440300, submitted_at: 1795440300 }
+                review: { ran: true, status: approved, reasons: [] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Requirements" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/projects/{ref}/manual_review_request:
+    post:
+      tags: [Projects]
+      operationId: request_manual_review
+      summary: Ask the eOTP team to review the project
+      description: Only for projects in `rejected` or `manual_review`. Once per 24 hours.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 500 }
+            example: { note: Our pricing page is now public at https://example.com/pricing }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectResult" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: draft, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: false, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440000, submitted_at: null }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/projects/{ref}/policy:
+    put:
+      tags: [Projects]
+      operationId: set_project_policy
+      summary: Set privacy policy and terms links
+      description: HTTPS links on the project domain or a subdomain. Only in `draft` or `rejected`.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [privacy_url, terms_url]
+              properties:
+                privacy_url: { type: string, format: uri, maxLength: 500 }
+                terms_url: { type: string, format: uri, maxLength: 500 }
+            example: { privacy_url: https://example.com/privacy, terms_url: https://example.com/terms }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectResult" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: draft, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: false, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440000, submitted_at: null }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  /account/projects/{ref}/domain_from_store:
+    post:
+      tags: [Projects]
+      operationId: read_domain_from_store
+      summary: Read the developer website from the store page (apps)
+      description: Only for app projects that are not verified yet. At most once every 30 seconds.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, project, domain, changed]
+                properties:
+                  ok: { const: true }
+                  project: { $ref: "#/components/schemas/Project" }
+                  domain: { type: string }
+                  changed: { type: boolean }
+                  detail: { type: [string, "null"] }
+                  verification: { $ref: "#/components/schemas/Verification" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: draft, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: false, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440000, submitted_at: null }
+                domain: example.com
+                changed: true
+                detail: Developer website found on the store page.
+                verification: { verified: false, verified_at: null, lost: false, methods: [{ method: dns_txt, type: TXT, host: _easyotp, name: _easyotp.example.com, value: easyotp-verify=0000000000 }, { method: http_file, name: eotp-verify.txt, urls: ["https://example.com/.well-known/eotp-verify.txt", "https://example.com/eotp-verify.txt"], body: "easyotp-verify=0000000000\n" }], domain: example.com, file: { name: eotp-verify.txt, path: /.well-known/eotp-verify.txt, paths: [/.well-known/eotp-verify.txt, /eotp-verify.txt], urls: ["https://example.com/.well-known/eotp-verify.txt", "https://example.com/eotp-verify.txt"], body: "easyotp-verify=0000000000\n" }, dns: { type: TXT, host: _easyotp, name: _easyotp.example.com, value: easyotp-verify=0000000000 }, last_checked_at: null, detail: null, retry_in: 0 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/projects/{ref}/verification:
+    get:
+      tags: [Projects]
+      operationId: get_project_verification
+      summary: Get domain ownership instructions and status
+      description: |
+        Publish either the DNS TXT record or the verification file, then call
+        `POST /account/projects/{ref}/verify`. App projects without a developer website return
+        `methods: [{"method": "store_domain", "endpoint": "domain_from_store"}]`; call `domain_from_store` first.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, verification]
+                properties:
+                  ok: { const: true }
+                  verification: { $ref: "#/components/schemas/Verification" }
+              example:
+                ok: true
+                verification: { verified: false, verified_at: null, lost: false, methods: [{ method: dns_txt, type: TXT, host: _easyotp, name: _easyotp.example.com, value: easyotp-verify=0000000000 }, { method: http_file, name: eotp-verify.txt, urls: ["https://example.com/.well-known/eotp-verify.txt", "https://example.com/eotp-verify.txt"], body: "easyotp-verify=0000000000\n" }], domain: example.com, file: { name: eotp-verify.txt, path: /.well-known/eotp-verify.txt, paths: [/.well-known/eotp-verify.txt, /eotp-verify.txt], urls: ["https://example.com/.well-known/eotp-verify.txt", "https://example.com/eotp-verify.txt"], body: "easyotp-verify=0000000000\n" }, dns: { type: TXT, host: _easyotp, name: _easyotp.example.com, value: easyotp-verify=0000000000 }, last_checked_at: null, detail: null, retry_in: 0 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /account/projects/{ref}/verify:
+    post:
+      tags: [Projects]
+      operationId: verify_project_domain
+      summary: Check domain ownership now
+      description: Checks the DNS TXT record first, then the file. `verified:false` with `detail` when nothing is found yet (`retry_in` 30).
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, verified]
+                properties:
+                  ok: { const: true }
+                  verified: { type: boolean }
+                  method: { type: [string, "null"], enum: [dns_txt, http_file, null] }
+                  detail: { type: [string, "null"] }
+                  retry_in: { type: integer }
+                  project: { $ref: "#/components/schemas/Project" }
+                  verification: { $ref: "#/components/schemas/Verification" }
+              example:
+                ok: true
+                verified: true
+                method: dns_txt
+                detail: TXT record found.
+                retry_in: 0
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: draft, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: false, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440000, submitted_at: null }
+                verification: { verified: false, verified_at: null, lost: false, methods: [{ method: dns_txt, type: TXT, host: _easyotp, name: _easyotp.example.com, value: easyotp-verify=0000000000 }, { method: http_file, name: eotp-verify.txt, urls: ["https://example.com/.well-known/eotp-verify.txt", "https://example.com/eotp-verify.txt"], body: "easyotp-verify=0000000000\n" }], domain: example.com, file: { name: eotp-verify.txt, path: /.well-known/eotp-verify.txt, paths: [/.well-known/eotp-verify.txt, /eotp-verify.txt], urls: ["https://example.com/.well-known/eotp-verify.txt", "https://example.com/eotp-verify.txt"], body: "easyotp-verify=0000000000\n" }, dns: { type: TXT, host: _easyotp, name: _easyotp.example.com, value: easyotp-verify=0000000000 }, last_checked_at: null, detail: null, retry_in: 0 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/projects/{ref}/settings:
+    patch:
+      tags: [Projects]
+      operationId: update_project_settings
+      summary: Change sending settings (approved projects)
+      description: Send only the keys to change. Numbers may be integers or digit strings. An empty body changes nothing.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectSettingsUpdate" }
+            example: { otp_ttl: 600, otp_length: 6 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, project, settings]
+                properties:
+                  ok: { const: true }
+                  project: { $ref: "#/components/schemas/Project" }
+                  settings: { $ref: "#/components/schemas/ProjectSettings" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
+                settings: { default_channel: sms, otp_ttl: 600, otp_length: 6, otp_code_type: digits, country_iso: SG, popup_max_resend: 3 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProjectNotApproved" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  /account/projects/{ref}/api_credentials:
+    post:
+      tags: [Projects]
+      operationId: issue_project_credentials
+      summary: Get the project API key and a new API secret (approved projects)
+      description: |
+        No key yet: issues a new API key + API secret. Key already exists: keeps `api_key` and issues a new
+        `api_secret` (`rotated: true`); **the previous secret stops working immediately**.
+        `api_secret` is returned only in this response. Store it right away.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, api_key, api_secret, rotated, created_at]
+                properties:
+                  ok: { const: true }
+                  api_key: { type: string, pattern: "^eo_live_[A-Za-z0-9]{16}$" }
+                  api_secret: { type: string, pattern: "^eo_sec_[A-Za-z0-9]{32}$" }
+                  rotated: { type: boolean }
+                  created_at: { type: integer }
+              example:
+                ok: true
+                api_key: eo_live_XXXXXXXXXXXXXXXX
+                api_secret: eo_sec_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+                rotated: false
+                created_at: 1795440340
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProjectNotApproved" }
+
+  /account/projects/{ref}/api_key/rotate:
+    post:
+      tags: [Projects]
+      operationId: rotate_project_api_key
+      summary: Replace the project API key (approved projects)
+      description: The old API key stops working immediately; the API secret stays the same.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, api_key, old_api_key]
+                properties:
+                  ok: { const: true }
+                  api_key: { type: string }
+                  old_api_key: { type: string }
+              example: { ok: true, api_key: eo_live_XXXXXXXXXXXXXXXX, old_api_key: eo_live_XXXXXXXXXXXXXXXX }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProjectNotApproved" }
+
+  /account/projects/{ref}/test_mode:
+    put:
+      tags: [Projects]
+      operationId: set_project_test_mode
+      summary: Turn test mode on or off (approved projects)
+      description: In test mode, sending to the test number shown in the portal sends no real message, costs nothing, and code `000000` verifies.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+            example: { enabled: true }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectResult" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProjectNotApproved" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  /account/projects/{ref}/embed:
+    put:
+      tags: [Projects]
+      operationId: set_project_embed
+      summary: Choose the embedded button style (approved projects)
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Embed" }
+            example: { style: text, theme: light, size: 36 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, project, embed]
+                properties:
+                  ok: { const: true }
+                  project: { $ref: "#/components/schemas/Project" }
+                  embed: { $ref: "#/components/schemas/Embed" }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
+                embed: { style: text, theme: light, size: 36 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProjectNotApproved" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  /account/projects/{ref}/integration_mode:
+    put:
+      tags: [Projects]
+      operationId: set_project_integration_mode
+      summary: Choose popup or button integration (approved web projects)
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { type: string, enum: [popup, button] }
+            example: { mode: button }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, project, integration_mode]
+                properties:
+                  ok: { const: true }
+                  project: { $ref: "#/components/schemas/Project" }
+                  integration_mode: { type: string, enum: [popup, button] }
+              example:
+                ok: true
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
+                integration_mode: button
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProjectNotApproved" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  /account/projects/{ref}/callback_secret:
+    get:
+      tags: [Projects]
+      operationId: get_project_callback_secret
+      summary: Get the callback signing secret (approved projects)
+      description: Created on first call, same value afterwards. Use it to check the `X-Eotp-Signature` header of callbacks.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, callback_secret]
+                properties:
+                  ok: { const: true }
+                  callback_secret: { type: string, pattern: "^[0-9a-f]{32}$" }
+              example: { ok: true, callback_secret: "00000000000000000000000000000000" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProjectNotApproved" }
+
+  /account/projects/{ref}/logs:
+    get:
+      tags: [Projects]
+      operationId: list_project_logs
+      summary: List OTP requests of a project (approved projects)
+      description: |
+        Covers the last 90 days, up to `cap` most recent requests. `format=csv` returns a CSV file
+        (UTF-8 with BOM) and needs account tier 2 or higher; lower tiers get `403 forbidden` with `required_tier`.
+      security: [{ accountToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Ref"
+        - { name: period, in: query, schema: { type: string, enum: [7d, 30d, 90d, custom], default: 90d } }
+        - { name: from, in: query, schema: { type: string, format: date }, description: "YYYY-MM-DD (UTC), with period=custom." }
+        - { name: to, in: query, schema: { type: string, format: date }, description: "YYYY-MM-DD (UTC), with period=custom." }
+        - { name: channel, in: query, schema: { type: string, enum: [all, sms, zalo], default: all } }
+        - { name: status, in: query, schema: { type: string, enum: [all, sent, failed, queued, sending], default: all } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, total, page, per_page, cap, filter, logs]
+                properties:
+                  ok: { const: true }
+                  total: { type: integer }
+                  page: { type: integer }
+                  per_page: { type: integer }
+                  cap: { type: integer }
+                  filter:
+                    type: object
+                    properties:
+                      period: { type: string }
+                      from: { type: integer }
+                      to: { type: integer }
+                      channel: { type: string }
+                      status: { type: string }
+                  logs:
+                    type: array
+                    items: { $ref: "#/components/schemas/LogEntry" }
+              example:
+                ok: true
+                total: 1
+                page: 1
+                per_page: 50
+                cap: 100
+                filter: { period: 90d, from: 1787664400, to: 1795440401, channel: all, status: all }
+                logs:
+                  - request_id: req_0000000000000000
+                    channel: sms
+                    phone_masked: "1555****100"
+                    created_at: 1795440340
+                    expires_at: 1795440640
+                    attempts: 0
+                    verified_at: null
+                    send_status: sent
+                    verify_status: waiting
+                    charged: 5
+                    currency: USD
+                    sandbox: false
+                    sends:
+                      - { channel: sms, via: single, status: sent, charged: 5, currency: USD, sandbox: false, created_at: 1795440340, updated_at: 1795440341 }
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ProjectForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProjectNotApproved" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+
+  # ---------------------------------------------------------------- OTP
+  /otp/send:
+    post:
+      tags: [OTP]
+      operationId: send_otp
+      summary: Send an OTP code
+      description: |
+        Creates a new code and sends it to the phone number. eOTP generates the code; you never see it.
+        Do not retry a send that has not answered yet (the user may get two codes); use a timeout of 35 seconds or more.
+        Code lifetime, length and type are project settings.
+      security: [{ apiKey: [], apiSecret: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone:
+                  type: string
+                  description: E.164 number (recommended), or a national number together with `country_code`. Spaces, dots and dashes are allowed.
+                country_code:
+                  type: string
+                  pattern: "^[0-9]{1,4}$"
+                  description: Country calling code without `+`, for national numbers. Always send E.164 or set this field.
+                channel:
+                  type: string
+                  enum: [zalo, sms, both, zalo_then_sms]
+                  description: Omit to use the project default channel.
+                callback_url:
+                  type: string
+                  format: uri
+                  maxLength: 500
+                  description: Public HTTPS URL (port 443) that receives the final send result as a signed POST.
+            example: { phone: "+15550100", channel: sms, callback_url: https://api.example.com/eotp/callback }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OtpSendResult" }
+              examples:
+                queued:
+                  value: { ok: true, request_id: 3f9a1c0e8b7d4a26b5e0c9d18f2a7b64, status: queued, eta_ms: 400, channel: sms, sent_channels: [], expires_in: 300, cost: 5, currency: USD, free: false, code_type: digits, phone_e164: "+15550100" }
+                sync:
+                  value: { ok: true, request_id: 3f9a1c0e8b7d4a26b5e0c9d18f2a7b64, status: sent, channel: sms, sent_channels: [sms], expires_in: 300, cost: 5, currency: USD, free: false, code_type: digits, phone_e164: "+15550100" }
+        "400": { $ref: "#/components/responses/OtpBadRequest" }
+        "401": { $ref: "#/components/responses/OtpUnauthorized" }
+        "402": { $ref: "#/components/responses/InsufficientBalance" }
+        "403": { $ref: "#/components/responses/ProjectNotActive" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/SendFailed" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /otp/verify:
+    post:
+      tags: [OTP]
+      operationId: verify_otp
+      summary: Verify the code a user entered
+      description: Each code works once. 5 wrong attempts cancel the code. Only requests created by the same project can be verified.
+      security: [{ apiKey: [], apiSecret: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id, code]
+              properties:
+                request_id: { type: string, pattern: "^[0-9a-f]{32}$" }
+                code: { type: string, description: "`alnum` codes are compared case-insensitively." }
+                phone: { type: string, description: "Optional. If sent and it differs from the number of the request, the result is `not_found`." }
+                country_code: { type: string, description: Used with a national `phone`. }
+            example: { request_id: 3f9a1c0e8b7d4a26b5e0c9d18f2a7b64, code: "123456" }
+      responses:
+        "200":
+          description: Code is correct
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, verified]
+                properties:
+                  ok: { const: true }
+                  verified: { const: true }
+              example: { ok: true, verified: true }
+        "400":
+          description: Wrong code (`wrong_code`, with `attempts_left`) or invalid body (`bad_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: wrong_code, message: The code is not correct., attempts_left: 4 }
+        "401": { $ref: "#/components/responses/OtpUnauthorized" }
+        "403": { $ref: "#/components/responses/ProjectNotActive" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410":
+          description: Code expired or already used (`expired`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: expired, message: The code has expired. Send a new code. }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /otp/status:
+    get:
+      tags: [OTP]
+      operationId: get_otp_status
+      summary: Get the delivery status of a request
+      description: Poll at most once per second and stop at `sent`, `failed` or `expired`. You do not need to wait for `sent` before calling verify.
+      security: [{ apiKey: [], apiSecret: [] }]
+      parameters:
+        - { name: request_id, in: query, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OtpStatus" }
+              example: { ok: true, request_id: 3f9a1c0e8b7d4a26b5e0c9d18f2a7b64, status: sent, channel: sms, sent_at: 1794268800, error: null, attempts: 1 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/OtpUnauthorized" }
+        "403": { $ref: "#/components/responses/ProjectNotActive" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /project:
+    get:
+      tags: [OTP]
+      operationId: get_key_project
+      summary: Get the project of an API key
+      description: Status, plan, usage and the wallet balance of the account that owns the project.
+      security: [{ apiKey: [], apiSecret: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, project]
+                properties:
+                  ok: { const: true }
+                  project: { $ref: "#/components/schemas/KeyProject" }
+              example:
+                ok: true
+                project: { id: 12, name: Example Shop, type: web, status: approved, tier: 2, default_channel: sms, otp_ttl: 300, month_used: 37, month_quota: 10000, today_used: 4, free_total: null, free_left: null, free_expires_at: null, free_active: false, currency: USD, balance_minor: 1200, balance_main_minor: 1000, balance_bonus_minor: 200, balance_usd_cents: 1200, balance_main_usd_cents: 1000, balance_bonus_usd_cents: 200 }
+        "401": { $ref: "#/components/responses/OtpUnauthorized" }
+        "403": { $ref: "#/components/responses/ProjectNotActive" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /pricing:
+    get:
+      tags: [Public]
+      operationId: get_pricing
+      summary: Public price list, plans and supported countries
+      description: No authentication. Cached for 300 seconds; supports `If-None-Match` (returns 304).
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pricing" }
+        "304":
+          description: Not modified
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+components:
+  securitySchemes:
+    accountToken:
+      type: http
+      scheme: bearer
+      bearerFormat: eo_acct_<40 alphanumeric characters>
+      description: |
+        Account token from the eOTP portal: Profile ▸ Account token ▸ Turn on account token
+        (https://eotp.com.vn/app/profile#tokens). One token per account; it is off by default.
+        Regenerating it makes the previous token stop working.
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: "Project API key `eo_live_<16 characters>`. Also accepted as `Authorization: Bearer <api_key>:<api_secret>`."
+    apiSecret:
+      type: apiKey
+      in: header
+      name: X-Api-Secret
+      description: Project API secret `eo_sec_<32 characters>`, shown only once when issued.
+
+  parameters:
+    Ref:
+      name: ref
+      in: path
+      required: true
+      description: Project id (number) or project code (`PRJ-XXXXXX`).
+      schema: { type: string, pattern: "^[A-Za-z0-9-]{1,40}$" }
+      example: PRJ-7K3M9Q
+    MemberId:
+      name: id
+      in: path
+      required: true
+      description: Member or invitation id.
+      schema: { type: integer, minimum: 1 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PerPage:
+      name: per_page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid or revoked account token (`invalid_token`)
+      headers:
+        WWW-Authenticate: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: invalid_token, message: "The account token is missing, invalid or revoked." }
+    AccountNotActive:
+      description: Account not active (`account_not_active`), or email / phone not verified (`email_not_verified`, `phone_not_verified`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: email_not_verified, message: Verify the account email first. }
+    ProjectForbidden:
+      description: "`project_locked` (project locked by eOTP), `email_not_verified`, or `forbidden` (with `required_tier`)"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: project_locked, message: This project has been locked by eOTP. }
+    TopupNotAllowed:
+      description: Top-ups are not available through the API (`topup_not_allowed`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: topup_not_allowed, message: Top-ups are made in the eOTP portal. }
+    NotFound:
+      description: Unknown path, or the resource does not exist / belongs to another account (`not_found`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: not_found, message: Not found. }
+    MethodNotAllowed:
+      description: Wrong HTTP method (`method_not_allowed`); see the `Allow` header
+      headers:
+        Allow: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: method_not_allowed, message: Method not allowed for this endpoint. }
+    BadRequest:
+      description: Body is not valid JSON or a parameter is malformed (`bad_request`); some core checks also use 400 (`invalid_email`, `invalid_role`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: bad_request, message: The request body is not valid JSON. }
+    InvalidInput:
+      description: Invalid fields (`invalid_input` with `fields`), or another validation code
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: invalid_input, message: Some input fields are invalid., fields: [per_page] }
+    Conflict:
+      description: The action conflicts with the current state (for example `bad_status`, `duplicate_project`, `already_member`, `domain_locked`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: bad_status, message: "This action is not available in the project's current status.", status: approved }
+    Requirements:
+      description: Submission requirements not met (`requirements` with `items`), or another state conflict (`bad_status`, `not_rejected`, `duplicate_project`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            ok: false
+            error: requirements
+            message: The project does not meet the submission requirements yet. See items.
+            items:
+              - { key: ownership, ok: false, label: Verify domain ownership }
+    ProjectNotApproved:
+      description: The project must be approved first (`project_not_approved`), or another state conflict (`no_key`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: project_not_approved, message: The project must be approved before using this endpoint. }
+    RateLimited:
+      description: Too many requests (`rate_limited`, `auth_rate_limited`, `too_many`, `too_fast`, `too_many_submits`, quota codes); wait `retry_in` seconds
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: too_many_submits, message: Too many review submissions for this project. Try again later., retry_in: 3600 }
+    ServerError:
+      description: Server error (`server_error`); retry later and include `X-Request-Id` when contacting support
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: server_error, message: Server error. Please try again shortly. }
+    Unavailable:
+      description: Temporarily unavailable (`unavailable`, `rate_limit_unavailable`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: unavailable, message: The sending service is temporarily unavailable. }
+    OtpUnauthorized:
+      description: "`invalid_api_key`, `invalid_api_secret` or `legacy_auth_expired`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: invalid_api_secret, message: Missing or invalid API secret. Send it in the X-Api-Secret header. }
+    ProjectNotActive:
+      description: Project not approved, rejected, suspended or account locked (`project_not_active`, with `status`, `tier`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: project_not_active, message: The project is not active., status: draft, tier: 0 }
+    OtpBadRequest:
+      description: "`invalid_phone` (`reason`), `country_not_supported`, `channel_not_supported_in_country`, `invalid_channel`, `invalid_callback_url` (`reason`), `bad_request`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: invalid_phone, message: The phone number is not valid., reason: too_short }
+    InsufficientBalance:
+      description: Wallet balance is too low for this message (`insufficient_balance`); top up in the eOTP portal
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: insufficient_balance, message: Insufficient balance., currency: USD, balance: 2, cost: 5 }
+    SendFailed:
+      description: The carrier or Zalo did not accept the message (`send_failed`); no charge
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: send_failed, message: The message could not be delivered to this number. }
+
+  schemas:
+    Error:
+      type: object
+      required: [ok, error, message]
+      properties:
+        ok: { const: false }
+        error: { type: string, description: Machine-readable error code. }
+        message: { type: string, description: Human-readable English text; may change. }
+        fields: { type: array, items: { type: string }, description: Invalid input fields. }
+        codes: { type: object, additionalProperties: { type: string }, description: Per-field codes when available. }
+        items:
+          type: array
+          description: Unmet submission requirements (`requirements`).
+          items: { $ref: "#/components/schemas/Requirement" }
+        retry_in: { type: integer, description: Seconds to wait before retrying. }
+        status: { type: string }
+        tier: { type: integer }
+        required_tier: { type: integer }
+        reason: { type: string }
+        detail: { type: string }
+        attempts_left: { type: integer }
+      additionalProperties: true
+
+    Paging:
+      type: object
+      required: [page, per_page, total]
+      properties:
+        page: { type: integer }
+        per_page: { type: integer }
+        total: { type: integer }
+
+    Account:
+      type: object
+      required: [id, email, currency, tier, created_at]
+      properties:
+        id: { type: integer }
+        code: { type: [string, "null"] }
+        email: { type: string }
+        full_name: { type: string }
+        phone: { type: [string, "null"], description: E.164. }
+        email_verified: { type: boolean }
+        phone_verified: { type: boolean }
+        currency: { type: string, description: Active wallet currency (ISO 4217). }
+        tier: { type: integer, description: Highest plan among approved projects; 0 when none is approved. }
+        tier_name: { type: [string, "null"], enum: [FREE, DEVELOPER, UNLIMITED, BUSINESS, null] }
+        created_at: { type: integer }
+
+    Wallet:
+      type: object
+      required: [currency, active, balance_minor]
+      properties:
+        currency: { type: string }
+        active: { type: boolean }
+        balance_minor: { type: integer, description: "Total = main + bonus, in minor units." }
+        balance_main_minor: { type: integer }
+        balance_bonus_minor: { type: integer }
+
+    FreePack:
+      type: object
+      description: One-time free OTP pack.
+      properties:
+        total: { type: integer }
+        left: { type: integer }
+        expires_at: { type: [integer, "null"], description: "null until the first project is approved." }
+        active: { type: boolean }
+
+    Quota:
+      type: object
+      properties:
+        today_used: { type: integer }
+        month_used: { type: integer }
+        month_quota: { type: [integer, "null"], description: "0 when no project is approved; null = unlimited." }
+
+    LowBalanceAlert:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        threshold: { type: [integer, "null"], description: Minor units of the active wallet; null when off. }
+        currency: { type: string }
+
+    Transaction:
+      type: object
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [topup, bonus, charge, refund, adjust] }
+        wallet: { type: string, enum: [main, bonus] }
+        amount_minor: { type: integer, description: Negative for a deduction. }
+        balance_after_minor: { type: integer }
+        currency: { type: string }
+        ref_type: { type: [string, "null"] }
+        ref_id: { type: [integer, "null"] }
+        created_at: { type: integer }
+
+    Topup:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        transfer_code: { type: [string, "null"] }
+        amount_minor: { type: integer }
+        bonus_minor: { type: integer }
+        currency: { type: string }
+        status: { type: string, enum: [pending, expired, confirmed, cancelled] }
+        created_at: { type: integer }
+        expires_at: { type: [integer, "null"] }
+        confirmed_at: { type: [integer, "null"] }
+
+    Tier3Request:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        status: { type: string }
+        created_at: { type: integer }
+
+    Member:
+      type: object
+      properties:
+        id: { type: integer }
+        email: { type: string }
+        role: { type: string, enum: [read, edit] }
+        status: { type: string, enum: [active, invited] }
+        invited_at: { type: [integer, "null"] }
+        accepted_at: { type: [integer, "null"] }
+
+    InviteResult:
+      type: object
+      required: [ok, member, resent, mailed]
+      properties:
+        ok: { const: true }
+        member: { $ref: "#/components/schemas/Member" }
+        resent: { type: boolean }
+        mailed: { type: boolean }
+        accept_url: { type: string, description: Present when the email could not be sent; share this link with the invitee. }
+
+    ActivityEntry:
+      type: object
+      properties:
+        id: { type: integer }
+        created_at: { type: integer }
+        actor: { type: string }
+        actor_kind: { type: string, enum: [account, admin, system] }
+        actor_account_id: { type: [integer, "null"] }
+        actor_name: { type: [string, "null"] }
+        action: { type: string }
+        label: { type: string }
+        target_type: { type: [string, "null"] }
+        target_id: { type: [integer, "null"] }
+        ip: { type: string, description: Only for actions by the account owner; empty otherwise. }
+        meta: { type: object, additionalProperties: true }
+
+    Project:
+      type: object
+      required: [id, code, name, type, status]
+      properties:
+        id: { type: integer }
+        code: { type: string, pattern: "^PRJ-" }
+        name: { type: string }
+        type: { type: string, enum: [web, android, ios] }
+        status: { type: string, enum: [draft, pending_review, approved, manual_review, rejected, suspended] }
+        tier: { type: integer }
+        tier_name: { type: [string, "null"] }
+        domain: { type: [string, "null"] }
+        store_url: { type: [string, "null"] }
+        description: { type: [string, "null"] }
+        privacy_url: { type: [string, "null"] }
+        terms_url: { type: [string, "null"] }
+        locked: { type: boolean }
+        verified: { type: boolean }
+        test_mode: { type: boolean }
+        api_key: { type: [string, "null"] }
+        api_secret_hint: { type: [string, "null"] }
+        api_secret_created_at: { type: [integer, "null"] }
+        created_at: { type: integer }
+        updated_at: { type: integer }
+        submitted_at: { type: [integer, "null"] }
+
+    ProjectCreate:
+      type: object
+      required: [type, name, description, privacy_url, terms_url]
+      properties:
+        type: { type: string, enum: [web, android, ios] }
+        name: { type: string, minLength: 2, maxLength: 80 }
+        description: { type: string, minLength: 50, maxLength: 5000, description: What the product is and how it uses OTP. }
+        domain: { type: string, maxLength: 300, description: Required for web projects. }
+        store_url: { type: string, maxLength: 600, description: Required for app projects. }
+        privacy_url: { type: string, format: uri, maxLength: 500 }
+        terms_url: { type: string, format: uri, maxLength: 500 }
+
+    ProjectResult:
+      type: object
+      required: [ok, project]
+      properties:
+        ok: { const: true }
+        project: { $ref: "#/components/schemas/Project" }
+
+    Requirement:
+      type: object
+      properties:
+        key: { type: string, enum: [ownership, description, policy_links, unique, store_link] }
+        ok: { type: boolean }
+        label: { type: string }
+
+    Review:
+      type: object
+      properties:
+        status: { type: string }
+        reasons: { type: array, items: { type: string } }
+        reason_code: { type: [string, "null"] }
+        reviewed_at: { type: [integer, "null"] }
+        note: { type: [string, "null"], description: Note from the eOTP review team. }
+
+    SubmitResult:
+      type: object
+      required: [ok, project, review]
+      properties:
+        ok: { const: true }
+        project: { $ref: "#/components/schemas/Project" }
+        review:
+          type: object
+          properties:
+            ran: { type: boolean, description: "false = the review queue will process it; read GET /account/projects/{ref} later." }
+            status: { type: string }
+            reasons: { type: array, items: { type: string } }
+
+    Verification:
+      type: object
+      properties:
+        verified: { type: boolean }
+        verified_at: { type: [integer, "null"] }
+        lost: { type: boolean, description: "true = paused because the record disappeared; publish it again and call verify." }
+        methods:
+          type: array
+          items:
+            type: object
+            properties:
+              method: { type: string, enum: [dns_txt, http_file, store_domain] }
+              type: { type: string }
+              host: { type: string }
+              name: { type: string }
+              value: { type: string }
+              urls: { type: array, items: { type: string } }
+              body: { type: string }
+              endpoint: { type: string }
+        domain: { type: [string, "null"] }
+        file:
+          type: [object, "null"]
+          properties:
+            name: { type: string }
+            path: { type: string }
+            paths: { type: array, items: { type: string } }
+            urls: { type: array, items: { type: string } }
+            body: { type: string }
+        dns:
+          type: [object, "null"]
+          properties:
+            type: { type: string }
+            host: { type: string }
+            name: { type: string }
+            value: { type: string }
+        store_url: { type: string, description: App projects only. }
+        store_link_ok: { type: boolean, description: App projects only. }
+        last_checked_at: { type: [integer, "null"] }
+        detail: { type: [string, "null"] }
+        retry_in: { type: integer, description: Seconds before the next verify call is accepted. }
+
+    ProjectSettings:
+      type: object
+      properties:
+        default_channel: { type: string, enum: [zalo, sms, both, zalo_then_sms] }
+        otp_ttl: { type: integer }
+        otp_length: { type: integer }
+        otp_code_type: { type: string, enum: [digits, alnum] }
+        country_iso: { type: string, description: ISO 3166-1 alpha-2. }
+        popup_max_resend: { type: integer, description: Web projects only. }
+
+    ProjectSettingsUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        default_channel: { type: string, enum: [zalo, sms, both, zalo_then_sms], description: Must fit the plan and the country. }
+        otp_ttl: { type: integer, minimum: 60, maximum: 900, multipleOf: 60 }
+        otp_length: { type: integer, minimum: 4, maximum: 10 }
+        otp_code_type: { type: string, enum: [digits, alnum] }
+        country_iso: { type: string, pattern: "^[A-Z]{2}$", description: A country open for sending. }
+        popup_max_resend: { type: integer, minimum: 0, maximum: 5, description: Web projects only. }
+
+    Usage:
+      type: object
+      properties:
+        today_used: { type: integer }
+        month_used: { type: integer }
+        month_quota: { type: [integer, "null"], description: null = unlimited. }
+
+    Embed:
+      type: object
+      required: [style, theme, size]
+      properties:
+        style: { type: string, enum: [logo-text, logo-text-pill, text, text-pill, icon, outline] }
+        theme: { type: string, enum: [dark, light] }
+        size: { type: integer, enum: [28, 32, 36] }
+
+    LogEntry:
+      type: object
+      properties:
+        request_id: { type: string }
+        channel: { type: string }
+        phone_masked: { type: string }
+        created_at: { type: integer }
+        expires_at: { type: integer }
+        attempts: { type: integer }
+        verified_at: { type: [integer, "null"] }
+        send_status: { type: string }
+        verify_status: { type: string, enum: [ok, failed, locked, expired, waiting] }
+        charged: { type: integer, description: Minor units. }
+        currency: { type: string }
+        sandbox: { type: boolean }
+        sends:
+          type: array
+          items:
+            type: object
+            properties:
+              channel: { type: string }
+              via: { type: string }
+              status: { type: string }
+              charged: { type: integer }
+              currency: { type: string }
+              sandbox: { type: boolean }
+              created_at: { type: integer }
+              updated_at: { type: integer }
+
+    OtpSendResult:
+      type: object
+      required: [ok, request_id]
+      properties:
+        ok: { const: true }
+        request_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Keep it for verify and status. }
+        status: { type: string, enum: [queued, sent] }
+        eta_ms: { type: integer, description: Queue mode only. }
+        channel: { type: string, description: Mode actually used. }
+        channel_note: { type: string, enum: [zalo_unavailable_in_country, sms_unavailable_in_country] }
+        sent_channels: { type: array, items: { type: string } }
+        expires_in: { type: integer }
+        code_type: { type: string, enum: [digits, alnum] }
+        cost: { type: integer, description: Minor units of `currency`. }
+        balance: { type: integer }
+        currency: { type: string }
+        free: { type: boolean, description: true when the message used the free pack. }
+        phone_e164: { type: string }
+        test_mode: { type: boolean }
+      additionalProperties: true
+
+    OtpStatus:
+      type: object
+      required: [ok, request_id, status]
+      properties:
+        ok: { const: true }
+        request_id: { type: string }
+        status: { type: string, enum: [queued, sending, sent, failed, expired] }
+        channel: { type: string }
+        sent_at: { type: [integer, "null"] }
+        error: { type: [string, "null"] }
+        attempts: { type: integer }
+
+    KeyProject:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        type: { type: string, enum: [web, android, ios] }
+        status: { type: string }
+        tier: { type: integer }
+        default_channel: { type: string }
+        otp_ttl: { type: integer }
+        month_used: { type: integer }
+        month_quota: { type: [integer, "null"] }
+        today_used: { type: integer }
+        free_total: { type: [integer, "null"] }
+        free_left: { type: [integer, "null"] }
+        free_expires_at: { type: [string, "null"], format: date-time }
+        free_active: { type: boolean }
+        currency: { type: string }
+        balance_minor: { type: integer }
+        balance_main_minor: { type: integer }
+        balance_bonus_minor: { type: integer }
+      additionalProperties: true
+
+    Pricing:
+      type: object
+      description: Prices and plan quotas come from eOTP settings; read them at run time instead of hard-coding them.
+      properties:
+        ok: { const: true }
+        currency: { type: string }
+        price_zalo_vnd: { type: integer }
+        price_sms_vnd: { type: integer }
+        tiers:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              name: { type: string }
+              monthly_quota: { type: [integer, "null"] }
+              daily_quota: { type: [integer, "null"] }
+              free_mode: { type: string }
+              free_quota: { type: [integer, "null"] }
+              free_valid_days: { type: [integer, "null"] }
+              billing_after_free: { type: [string, "null"] }
+        topup_packages:
+          type: array
+          items:
+            type: object
+            properties:
+              amount: { type: integer }
+              bonus_pct: { type: integer }
+        countries:
+          type: array
+          items:
+            type: object
+            properties:
+              iso: { type: string }
+              name_en: { type: string }
+              name_vi: { type: string }
+              dial: { type: string }
+              sms: { type: boolean }
+              zalo: { type: boolean }
+              enabled: { type: boolean }
+        updated_at: { type: [integer, "null"] }
