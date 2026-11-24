@@ -204,7 +204,7 @@ All account endpoints use `Authorization: Bearer eo_acct_…`. `{ref}` is a proj
 | Method | Path | Description |
 |---|---|---|
 | GET | `/account/members` | Members and pending invitations |
-| POST | `/account/members` | Invite a member (`read` or `edit`) |
+| POST | `/account/members` | Invite a member with the `read` role (the `edit` role is granted in the eOTP portal) |
 | POST | `/account/members/{id}/resend` | Resend a pending invitation |
 | PATCH | `/account/members/{id}` | Change a member role |
 | DELETE | `/account/members/{id}` | Remove a member or cancel an invitation |

@@ -425,8 +425,8 @@ paths:
               required: [email, role]
               properties:
                 email: { type: string, format: email, maxLength: 190 }
-                role: { type: string, enum: [read, edit] }
-            example: { email: new@example.com, role: edit }
+                role: { type: string, enum: [read], description: "Only `read` is accepted; the `edit` role is granted in the eOTP portal (`403 role_not_allowed`)." }
+            example: { email: new@example.com, role: read }
       responses:
         "200":
           description: OK
@@ -435,12 +435,12 @@ paths:
               schema: { $ref: "#/components/schemas/InviteResult" }
               example:
                 ok: true
-                member: { id: 10, email: new@example.com, role: edit, status: invited, invited_at: 1795442000, accepted_at: null }
+                member: { id: 10, email: new@example.com, role: read, status: invited, invited_at: 1795442000, accepted_at: null }
                 resent: false
                 mailed: true
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/AccountNotActive" }
+        "403": { $ref: "#/components/responses/InviteForbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidInput" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -461,7 +461,7 @@ paths:
               schema: { $ref: "#/components/schemas/InviteResult" }
               example:
                 ok: true
-                member: { id: 10, email: new@example.com, role: edit, status: invited, invited_at: 1795442000, accepted_at: null }
+                member: { id: 10, email: new@example.com, role: read, status: invited, invited_at: 1795442000, accepted_at: null }
                 resent: true
                 mailed: true
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -484,7 +484,7 @@ paths:
               type: object
               required: [role]
               properties:
-                role: { type: string, enum: [read, edit] }
+                role: { type: string, enum: [read], description: "Only `read` is accepted (an `edit` member can be moved to `read`); the `edit` role is granted in the eOTP portal (`403 role_not_allowed`)." }
             example: { role: read }
       responses:
         "200":
@@ -504,6 +504,7 @@ paths:
                 changed: true
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/RoleNotAllowed" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/InvalidInput" }
     delete:
@@ -721,7 +722,7 @@ paths:
               schema: { $ref: "#/components/schemas/SubmitResult" }
               example:
                 ok: true
-                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: pending_review, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: https://example.com/privacy, terms_url: https://example.com/terms, locked: false, verified: true, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440100, submitted_at: 1795440100 }
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: pending_review, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440100, submitted_at: 1795440100 }
                 review: { ran: false, status: pending_review, reasons: [] }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ProjectForbidden" }
@@ -762,7 +763,7 @@ paths:
               schema: { $ref: "#/components/schemas/SubmitResult" }
               example:
                 ok: true
-                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: https://example.com/privacy, terms_url: https://example.com/terms, locked: false, verified: true, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440300, submitted_at: 1795440300 }
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440300, submitted_at: 1795440300 }
                 review: { ran: true, status: approved, reasons: [] }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ProjectForbidden" }
@@ -788,7 +789,7 @@ paths:
               type: object
               properties:
                 note: { type: string, maxLength: 500 }
-            example: { note: Our pricing page is now public at https://example.com/pricing }
+            example: { note: "Our pricing page is now public at https://example.com/pricing" }
       responses:
         "200":
           description: OK
@@ -823,7 +824,7 @@ paths:
               properties:
                 privacy_url: { type: string, format: uri, maxLength: 500 }
                 terms_url: { type: string, format: uri, maxLength: 500 }
-            example: { privacy_url: https://example.com/privacy, terms_url: https://example.com/terms }
+            example: { privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms" }
       responses:
         "200":
           description: OK
@@ -1291,7 +1292,7 @@ paths:
                   format: uri
                   maxLength: 500
                   description: Public HTTPS URL (port 443) that receives the final send result as a signed POST.
-            example: { phone: "+15550100", channel: sms, callback_url: https://api.example.com/eotp/callback }
+            example: { phone: "+15550100", channel: sms, callback_url: "https://api.example.com/eotp/callback" }
       responses:
         "200":
           description: OK
@@ -1498,6 +1499,18 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { ok: false, error: topup_not_allowed, message: Top-ups are made in the eOTP portal. }
+    RoleNotAllowed:
+      description: The `edit` role cannot be granted through the API (`role_not_allowed`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: role_not_allowed, message: The edit role is granted in the eOTP portal. }
+    InviteForbidden:
+      description: "`role_not_allowed` (the `edit` role is granted in the eOTP portal), `account_not_active`, `email_not_verified`, or `phone_not_verified`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: role_not_allowed, message: The edit role is granted in the eOTP portal. }
     NotFound:
       description: Unknown path, or the resource does not exist / belongs to another account (`not_found`)
       content:

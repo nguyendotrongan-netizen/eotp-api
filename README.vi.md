@@ -204,7 +204,7 @@ Mọi endpoint tài khoản dùng `Authorization: Bearer eo_acct_…`. `{ref}` l
 | Phương thức | Đường | Mô tả |
 |---|---|---|
 | GET | `/account/members` | Thành viên và lời mời đang chờ |
-| POST | `/account/members` | Mời thành viên (`read` hoặc `edit`) |
+| POST | `/account/members` | Mời thành viên vai `read` (vai `edit` cấp trong cổng eOTP) |
 | POST | `/account/members/{id}/resend` | Gửi lại lời mời đang chờ |
 | PATCH | `/account/members/{id}` | Đổi vai thành viên |
 | DELETE | `/account/members/{id}` | Gỡ thành viên hoặc huỷ lời mời |
