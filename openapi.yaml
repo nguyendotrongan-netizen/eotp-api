@@ -1197,8 +1197,9 @@ paths:
         - { name: period, in: query, schema: { type: string, enum: [7d, 30d, 90d, custom], default: 90d } }
         - { name: from, in: query, schema: { type: string, format: date }, description: "YYYY-MM-DD (UTC), with period=custom." }
         - { name: to, in: query, schema: { type: string, format: date }, description: "YYYY-MM-DD (UTC), with period=custom." }
-        - { name: channel, in: query, schema: { type: string, enum: [all, sms, zalo], default: all } }
+        - { name: channel, in: query, schema: { type: string, enum: [all, sms, zalo, voice], default: all } }
         - { name: status, in: query, schema: { type: string, enum: [all, sent, failed, queued, sending], default: all } }
+        - { name: sandbox, in: query, schema: { type: string, enum: [all, only, exclude], default: all }, description: "`only` = sandbox requests only, `exclude` = leave them out." }
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
         - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
@@ -1224,6 +1225,7 @@ paths:
                       to: { type: integer }
                       channel: { type: string }
                       status: { type: string }
+                      sandbox: { type: string, enum: [all, only, exclude] }
                   logs:
                     type: array
                     items: { $ref: "#/components/schemas/LogEntry" }
@@ -1233,7 +1235,7 @@ paths:
                 page: 1
                 per_page: 50
                 cap: 100
-                filter: { period: 90d, from: 1787664400, to: 1795440401, channel: all, status: all }
+                filter: { period: 90d, from: 1787664400, to: 1795440401, channel: all, status: all, sandbox: all }
                 logs:
                   - request_id: req_0000000000000000
                     channel: sms
@@ -1267,6 +1269,16 @@ paths:
         Creates a new code and sends it to the phone number. eOTP generates the code; you never see it.
         Do not retry a send that has not answered yet (the user may get two codes); use a timeout of 35 seconds or more.
         Code lifetime, length and type are project settings.
+
+        `channel` is one channel (`zalo`, `sms`, `voice`), `both`, `zalo_then_sms`, or a custom order of 2–3 different
+        channels joined by `_then_` (for example `zalo_then_voice_then_sms`): if one does not reach the phone, the next one
+        sends the same code. Your wallet holds the cost of every step at send time; unused steps are refunded as soon as the
+        result is in. `voice` (a call that reads out the code) works with digit codes only.
+
+        Add "sandbox": true to test your integration: nothing is sent, your wallet is not charged, and the code comes back in
+        sandbox_code. Sandbox sends do not count toward plan quotas. `sandbox_code` is only returned to calls made with
+        `X-Api-Key` + `X-Api-Secret`. Each project has a daily number of sandbox sends; when it is used up the API returns
+        `429 daily_quota_exceeded` with `"reason": "sandbox_limit"` and `retry_after`.
       security: [{ apiKey: [], apiSecret: [] }]
       requestBody:
         required: true
@@ -1285,13 +1297,21 @@ paths:
                   description: Country calling code without `+`, for national numbers. Always send E.164 or set this field.
                 channel:
                   type: string
-                  enum: [zalo, sms, both, zalo_then_sms]
+                  enum: [zalo, sms, both, zalo_then_sms, voice, zalo_then_voice, voice_then_sms, voice_then_zalo, sms_then_zalo, sms_then_voice, zalo_then_voice_then_sms, zalo_then_sms_then_voice, voice_then_zalo_then_sms, voice_then_sms_then_zalo, sms_then_zalo_then_voice, sms_then_voice_then_zalo]
                   description: Omit to use the project default channel.
+                sandbox:
+                  type: boolean
+                  description: true = test send. Nothing is sent and nothing is charged; the code comes back in `sandbox_code`.
+                sandbox_result:
+                  type: string
+                  enum: [delivered, fallback, failed]
+                  default: delivered
+                  description: "With `sandbox`: `delivered` = the first step reaches the phone; `fallback` = the first step fails and the second reaches the phone (one-channel modes behave like `failed`); `failed` = every step fails (`status: failed`, `verify` returns `404 not_found`)."
                 callback_url:
                   type: string
                   format: uri
                   maxLength: 500
-                  description: Public HTTPS URL (port 443) that receives the final send result as a signed POST.
+                  description: "Public HTTPS URL (port 443) that receives the send result as a signed POST: `{request_id, status, channel, sent_at, error, phone_e164, sent_channels, sandbox}`. One callback per request, also for custom-order modes; `sent_channels` is a snapshot of the channels sent when the callback is made (often only the first step). Read the final state with `GET /otp/status`."
             example: { phone: "+15550100", channel: sms, callback_url: "https://api.example.com/eotp/callback" }
       responses:
         "200":
@@ -1304,6 +1324,8 @@ paths:
                   value: { ok: true, request_id: 3f9a1c0e8b7d4a26b5e0c9d18f2a7b64, status: queued, eta_ms: 400, channel: sms, sent_channels: [], expires_in: 300, cost: 5, currency: USD, free: false, code_type: digits, phone_e164: "+15550100" }
                 sync:
                   value: { ok: true, request_id: 3f9a1c0e8b7d4a26b5e0c9d18f2a7b64, status: sent, channel: sms, sent_channels: [sms], expires_in: 300, cost: 5, currency: USD, free: false, code_type: digits, phone_e164: "+15550100" }
+                sandbox:
+                  value: { ok: true, request_id: 3f9a1c0e8b7d4a26b5e0c9d18f2a7b64, status: sent, channel: zalo_then_voice_then_sms, code_type: digits, sent_channels: [zalo], expires_in: 300, cost_vnd: 0, free: false, phone_e164: "+84912345678", currency: VND, cost: 0, sandbox: true, sandbox_code: "482913" }
         "400": { $ref: "#/components/responses/OtpBadRequest" }
         "401": { $ref: "#/components/responses/OtpUnauthorized" }
         "402": { $ref: "#/components/responses/InsufficientBalance" }
@@ -1561,7 +1583,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { ok: false, error: project_not_approved, message: The project must be approved before using this endpoint. }
     RateLimited:
-      description: Too many requests (`rate_limited`, `auth_rate_limited`, `too_many`, `too_fast`, `too_many_submits`, quota codes); wait `retry_in` seconds
+      description: "Too many requests (`rate_limited`, `auth_rate_limited`, `too_many`, `too_fast`, `too_many_submits`, quota codes); wait `retry_in` seconds. `daily_quota_exceeded` with `reason` = `sandbox_limit` means the project has used today's sandbox sends (see `retry_after`)."
       headers:
         Retry-After: { schema: { type: integer } }
       content:
@@ -1593,7 +1615,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { ok: false, error: project_not_active, message: The project is not active., status: draft, tier: 0 }
     OtpBadRequest:
-      description: "`invalid_phone` (`reason`), `country_not_supported`, `channel_not_supported_in_country`, `invalid_channel`, `invalid_callback_url` (`reason`), `bad_request`"
+      description: "`invalid_phone` (`reason`), `country_not_supported`, `channel_not_supported_in_country`, `invalid_channel` (unknown or repeated channel, or a `voice` step for an alnum-code project), `invalid_callback_url` (`reason`), `bad_request` (invalid JSON, or `sandbox` / `sandbox_result` of the wrong type)"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1880,18 +1902,22 @@ components:
     ProjectSettings:
       type: object
       properties:
-        default_channel: { type: string, enum: [zalo, sms, both, zalo_then_sms] }
+        default_channel: { type: string, enum: [zalo, sms, both, zalo_then_sms, voice, zalo_then_voice, voice_then_sms, voice_then_zalo, sms_then_zalo, sms_then_voice, zalo_then_voice_then_sms, zalo_then_sms_then_voice, voice_then_zalo_then_sms, voice_then_sms_then_zalo, sms_then_zalo_then_voice, sms_then_voice_then_zalo] }
         otp_ttl: { type: integer }
         otp_length: { type: integer }
         otp_code_type: { type: string, enum: [digits, alnum] }
         country_iso: { type: string, description: ISO 3166-1 alpha-2. }
         popup_max_resend: { type: integer, description: Web projects only. }
+        channels_allowed:
+          type: array
+          items: { type: string }
+          description: Values `default_channel` can take right now (plan, default country and code type).
 
     ProjectSettingsUpdate:
       type: object
       additionalProperties: false
       properties:
-        default_channel: { type: string, enum: [zalo, sms, both, zalo_then_sms], description: Must fit the plan and the country. }
+        default_channel: { type: string, enum: [zalo, sms, both, zalo_then_sms, voice, zalo_then_voice, voice_then_sms, voice_then_zalo, sms_then_zalo, sms_then_voice, zalo_then_voice_then_sms, zalo_then_sms_then_voice, voice_then_zalo_then_sms, voice_then_sms_then_zalo, sms_then_zalo_then_voice, sms_then_voice_then_zalo], description: "Must be in `settings.channels_allowed` (plan, country, digit codes for `voice`); otherwise `422 invalid_input` with `fields: [default_channel]`." }
         otp_ttl: { type: integer, minimum: 60, maximum: 900, multipleOf: 60 }
         otp_length: { type: integer, minimum: 4, maximum: 10 }
         otp_code_type: { type: string, enum: [digits, alnum] }
@@ -1948,11 +1974,11 @@ components:
       properties:
         ok: { const: true }
         request_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Keep it for verify and status. }
-        status: { type: string, enum: [queued, sent] }
+        status: { type: string, enum: [queued, sent, failed], description: "`failed` only for sandbox sends with `sandbox_result: failed`." }
         eta_ms: { type: integer, description: Queue mode only. }
         channel: { type: string, description: Mode actually used. }
-        channel_note: { type: string, enum: [zalo_unavailable_in_country, sms_unavailable_in_country] }
-        sent_channels: { type: array, items: { type: string } }
+        channel_note: { type: string, enum: [zalo_unavailable_in_country, sms_unavailable_in_country, voice_unavailable_in_country] }
+        sent_channels: { type: array, items: { type: string }, description: Channels sent so far, in order. }
         expires_in: { type: integer }
         code_type: { type: string, enum: [digits, alnum] }
         cost: { type: integer, description: Minor units of `currency`. }
@@ -1961,6 +1987,8 @@ components:
         free: { type: boolean, description: true when the message used the free pack. }
         phone_e164: { type: string }
         test_mode: { type: boolean }
+        sandbox: { type: boolean, description: Sandbox sends only. }
+        sandbox_code: { type: string, description: "Sandbox sends called with `X-Api-Key` + `X-Api-Secret` only: the code to use with `verify`." }
       additionalProperties: true
 
     OtpStatus:
@@ -2006,6 +2034,10 @@ components:
         currency: { type: string }
         price_zalo_vnd: { type: integer }
         price_sms_vnd: { type: integer }
+        price_voice_vnd: { type: integer }
+        price_zalo_usd_cents: { type: integer }
+        price_sms_usd_cents: { type: integer }
+        price_voice_usd_cents: { type: integer }
         tiers:
           type: object
           additionalProperties:
@@ -2036,5 +2068,6 @@ components:
               dial: { type: string }
               sms: { type: boolean }
               zalo: { type: boolean }
+              voice: { type: boolean, description: Voice calls are available in this country. }
               enabled: { type: boolean }
         updated_at: { type: [integer, "null"] }

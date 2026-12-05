@@ -10,6 +10,7 @@ Kho này có mọi thứ bạn cần để gọi API eOTP từ mã của mình:
 - [`examples/quickstart.sh`](examples/quickstart.sh): trọn luồng bằng `curl` + `jq`
 - [`examples/node/quickstart.mjs`](examples/node/quickstart.mjs): Node.js 18 trở lên, không cần gói ngoài
 - [`examples/python/quickstart.py`](examples/python/quickstart.py): Python 3, chỉ thư viện chuẩn
+- [`examples/sandbox.sh`](examples/sandbox.sh): thử tích hợp bằng sandbox (không gửi tin thật, không trừ ví)
 
 Tài liệu đầy đủ: https://eotp.com.vn/docs/
 
@@ -222,6 +223,31 @@ Các endpoint này dùng khoá của dự án `X-Api-Key` + `X-Api-Secret` (ho�
 | GET | `/project` | Dự án của API key: trạng thái, gói, lượng dùng, số dư ví |
 | GET | `/pricing` | Bảng giá công khai, các gói và các nước được hỗ trợ |
 
+### Kênh gửi
+
+`channel` của `POST /otp/send` (và `default_channel` trong cài đặt dự án) nhận một trong 16 chế độ:
+
+- một kênh: `zalo`, `sms`, `voice` (cuộc gọi đọc mã; chỉ mã số)
+- `both` (gửi cả Zalo và SMS) và `zalo_then_sms`
+- thứ tự tự xếp gồm 2–3 kênh khác nhau nối bằng `_then_`: `zalo_then_voice`, `voice_then_sms`, `voice_then_zalo`, `sms_then_zalo`, `sms_then_voice`, `zalo_then_voice_then_sms`, `zalo_then_sms_then_voice`, `voice_then_zalo_then_sms`, `voice_then_sms_then_zalo`, `sms_then_zalo_then_voice`, `sms_then_voice_then_zalo`
+
+Ở thứ tự tự xếp, kênh nào không tới được máy thì kênh kế tiếp gửi lại đúng mã đó. Ví giữ giá mọi bước lúc gửi và hoàn giá các bước không gửi hoặc gửi lỗi. `sent_channels` liệt kê các kênh đã gửi tới lúc đó. Các chế độ dự án của bạn dùng được ngay lúc này (theo gói, nước, kiểu mã) nằm ở `settings.channels_allowed` của `GET /account/projects/{ref}`. Giá từng kênh: `GET /api/v1/pricing`.
+
+Mỗi yêu cầu chỉ có một lần gọi webhook, kể cả chế độ tự xếp: `sent_channels` trong webhook là ảnh chụp lúc gửi webhook. Trạng thái cuối đọc bằng `GET /otp/status`.
+
+### Sandbox
+
+Thêm `"sandbox": true` vào `POST /otp/send` để thử tích hợp: không gửi tin thật, không trừ ví, không tính vào hạn mức gói, mã trả về ở `sandbox_code` (chỉ khi gọi bằng `X-Api-Key` + `X-Api-Secret`). `sandbox_result` chọn kết quả: `delivered` (mặc định), `fallback` (bước đầu lỗi, bước hai tới máy) hoặc `failed` (mọi bước đều lỗi; `verify` trả `404 not_found`).
+
+```bash
+curl -s -X POST "$BASE/otp/send" \
+  -H "X-Api-Key: $EOTP_API_KEY" -H "X-Api-Secret: $EOTP_API_SECRET" -H "$JSON" \
+  -d '{"phone":"+84912345678","channel":"zalo_then_voice_then_sms","sandbox":true,"sandbox_result":"fallback"}'
+# {"ok":true,"request_id":"…","status":"sent","channel":"zalo_then_voice_then_sms","sent_channels":["zalo","voice"],"cost":0,"sandbox":true,"sandbox_code":"482913",...}
+```
+
+Mỗi dự án có một số lượt sandbox mỗi ngày; dùng hết thì API trả `429 daily_quota_exceeded` kèm `"reason": "sandbox_limit"` và `retry_after`. Nhật ký yêu cầu lọc bằng `sandbox=all|only|exclude`. Trọn luồng: `bash examples/sandbox.sh --channel voice_then_sms --result fallback`.
+
 ## Quy ước
 
 - Thân yêu cầu là JSON (`Content-Type: application/json`). Phản hồi là JSON.
@@ -264,7 +290,8 @@ Các endpoint này dùng khoá của dự án `X-Api-Key` + `X-Api-Secret` (ho�
 |---|---|---|
 | 400 | `invalid_phone` | Số điện thoại không hợp lệ (xem `reason`) |
 | 400 | `country_not_supported`, `channel_not_supported_in_country` | Nước của số nhận chưa mở hoặc tạm chưa có kênh |
-| 400 | `invalid_channel`, `invalid_callback_url` | `channel` hoặc `callback_url` không hợp lệ |
+| 400 | `invalid_channel`, `invalid_callback_url` | `channel` (kênh lạ, lặp kênh, hoặc `voice` cho dự án mã chữ) hoặc `callback_url` không hợp lệ |
+| 400 | `bad_request` | Thân không phải JSON hợp lệ, hoặc `sandbox` / `sandbox_result` sai kiểu |
 | 400 | `wrong_code` | Sai mã; xem `attempts_left` |
 | 401 | `invalid_api_key`, `invalid_api_secret`, `legacy_auth_expired` | Kiểm `X-Api-Key` và `X-Api-Secret` |
 | 402 | `insufficient_balance` | Số dư ví không đủ; nạp tiền trên cổng |
@@ -272,7 +299,7 @@ Các endpoint này dùng khoá của dự án `X-Api-Key` + `X-Api-Secret` (ho�
 | 404 | `not_found` | `request_id` không có hoặc thuộc dự án khác |
 | 410 | `expired` | Mã hết hạn hoặc đã dùng; gửi mã mới |
 | 429 | `too_many_attempts` | Sai 5 lần; gửi mã mới |
-| 429 | `quota_exceeded`, `daily_quota_exceeded` | Đã dùng hết hạn mức gói |
+| 429 | `quota_exceeded`, `daily_quota_exceeded` | Đã dùng hết hạn mức gói; kèm `"reason": "sandbox_limit"`: đã dùng hết lượt sandbox hôm nay (xem `retry_after`) |
 | 502 | `send_failed` | Nhà mạng hoặc Zalo không nhận tin; không trừ tiền |
 | 503 | `unavailable` | Dịch vụ gửi tạm thời chưa sẵn sàng |
 

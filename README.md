@@ -10,6 +10,7 @@ This repository contains everything you need to call the eOTP API from your own 
 - [`examples/quickstart.sh`](examples/quickstart.sh): the full flow with `curl` + `jq`
 - [`examples/node/quickstart.mjs`](examples/node/quickstart.mjs): Node.js 18+, no dependencies
 - [`examples/python/quickstart.py`](examples/python/quickstart.py): Python 3, standard library only
+- [`examples/sandbox.sh`](examples/sandbox.sh): test your integration in sandbox (nothing is sent, nothing is charged)
 
 Full reference: https://eotp.com.vn/docs/
 
@@ -222,6 +223,31 @@ These use the project credentials `X-Api-Key` + `X-Api-Secret` (or `Authorizatio
 | GET | `/project` | Project of the API key: status, plan, usage, wallet balance |
 | GET | `/pricing` | Public price list, plans and supported countries |
 
+### Channels
+
+`channel` in `POST /otp/send` (and `default_channel` in project settings) takes one of 16 modes:
+
+- one channel: `zalo`, `sms`, `voice` (a call that reads out the code; digit codes only)
+- `both` (Zalo and SMS together) and `zalo_then_sms`
+- a custom order of 2–3 different channels joined by `_then_`: `zalo_then_voice`, `voice_then_sms`, `voice_then_zalo`, `sms_then_zalo`, `sms_then_voice`, `zalo_then_voice_then_sms`, `zalo_then_sms_then_voice`, `voice_then_zalo_then_sms`, `voice_then_sms_then_zalo`, `sms_then_zalo_then_voice`, `sms_then_voice_then_zalo`
+
+In a custom order, if one channel does not reach the phone, the next one sends the same code. Your wallet holds the cost of every step at send time and refunds the steps that were not sent or failed. `sent_channels` lists the channels sent so far. The modes your project can use right now (plan, country, code type) are in `settings.channels_allowed` of `GET /account/projects/{ref}`. Prices per channel: `GET /api/v1/pricing`.
+
+One callback is sent per request, also for custom orders: its `sent_channels` is a snapshot taken when the callback is sent. Read the final state with `GET /otp/status`.
+
+### Sandbox
+
+Add `"sandbox": true` to `POST /otp/send` to test your integration: nothing is sent, your wallet is not charged, sandbox sends do not count toward plan quotas, and the code comes back in `sandbox_code` (only to calls made with `X-Api-Key` + `X-Api-Secret`). `sandbox_result` picks the outcome: `delivered` (default), `fallback` (the first step fails, the second reaches the phone) or `failed` (every step fails; `verify` returns `404 not_found`).
+
+```bash
+curl -s -X POST "$BASE/otp/send" \
+  -H "X-Api-Key: $EOTP_API_KEY" -H "X-Api-Secret: $EOTP_API_SECRET" -H "$JSON" \
+  -d '{"phone":"+84912345678","channel":"zalo_then_voice_then_sms","sandbox":true,"sandbox_result":"fallback"}'
+# {"ok":true,"request_id":"…","status":"sent","channel":"zalo_then_voice_then_sms","sent_channels":["zalo","voice"],"cost":0,"sandbox":true,"sandbox_code":"482913",...}
+```
+
+Each project has a daily number of sandbox sends; when it is used up the API returns `429 daily_quota_exceeded` with `"reason": "sandbox_limit"` and `retry_after`. Request logs filter them with `sandbox=all|only|exclude`. Full flow: `bash examples/sandbox.sh --channel voice_then_sms --result fallback`.
+
 ## Conventions
 
 - Request bodies are JSON (`Content-Type: application/json`). Responses are JSON.
@@ -264,7 +290,8 @@ These use the project credentials `X-Api-Key` + `X-Api-Secret` (or `Authorizatio
 |---|---|---|
 | 400 | `invalid_phone` | Phone number is not valid (see `reason`) |
 | 400 | `country_not_supported`, `channel_not_supported_in_country` | The recipient country is not available or has no channel right now |
-| 400 | `invalid_channel`, `invalid_callback_url` | Invalid `channel` or `callback_url` |
+| 400 | `invalid_channel`, `invalid_callback_url` | Invalid `channel` (unknown or repeated channel, or `voice` for a letter-code project) or `callback_url` |
+| 400 | `bad_request` | Body is not valid JSON, or `sandbox` / `sandbox_result` has the wrong type |
 | 400 | `wrong_code` | Wrong code; see `attempts_left` |
 | 401 | `invalid_api_key`, `invalid_api_secret`, `legacy_auth_expired` | Check `X-Api-Key` and `X-Api-Secret` |
 | 402 | `insufficient_balance` | Wallet balance too low; top up in the portal |
@@ -272,7 +299,7 @@ These use the project credentials `X-Api-Key` + `X-Api-Secret` (or `Authorizatio
 | 404 | `not_found` | `request_id` unknown or from another project |
 | 410 | `expired` | Code expired or already used; send a new one |
 | 429 | `too_many_attempts` | 5 wrong attempts; send a new code |
-| 429 | `quota_exceeded`, `daily_quota_exceeded` | Plan quota reached |
+| 429 | `quota_exceeded`, `daily_quota_exceeded` | Plan quota reached; with `"reason": "sandbox_limit"`: today's sandbox sends are used up (see `retry_after`) |
 | 502 | `send_failed` | The carrier or Zalo did not accept the message; no charge |
 | 503 | `unavailable` | Sending service temporarily unavailable |
 
