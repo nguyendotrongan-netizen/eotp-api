@@ -2,7 +2,7 @@
 
 English · [Vietnamese](README.vi.md)
 
-eOTP is one API to send OTP codes over SMS and Zalo, with no sender registration needed.
+eOTP is one API to send OTP codes over SMS, Voice and Zalo, with no sender registration needed.
 
 This repository contains everything you need to call the eOTP API from your own code:
 

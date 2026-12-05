@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: eOTP API
   version: "1.0.0"
-  summary: Send OTP codes over SMS and Zalo, and run your eOTP account through an API.
+  summary: Send OTP codes over SMS, Voice and Zalo, and run your eOTP account through an API.
   description: |
     The eOTP API has two parts:
 

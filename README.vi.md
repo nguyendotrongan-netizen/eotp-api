@@ -2,7 +2,7 @@
 
 [English](README.md) · Tiếng Việt
 
-eOTP là một API gửi mã OTP qua SMS và Zalo, không cần đăng ký brandname.
+eOTP là một API gửi mã OTP qua SMS, Voice và Zalo, không cần đăng ký brandname.
 
 Kho này có mọi thứ bạn cần để gọi API eOTP từ mã của mình:
 
