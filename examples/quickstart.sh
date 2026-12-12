@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # eOTP API quickstart: account -> project -> policy -> domain verification -> review -> API keys -> first OTP.
+# Verify your phone number before creating a project: POST /account/phone/otp, then POST /account/phone/verify.
 #
 # Requirements: bash, curl, jq.
 #
@@ -104,7 +105,9 @@ fail() {
   echo >&2
   echo "Step failed: $step (HTTP $HTTP)" >&2
   if jq -e . >/dev/null 2>&1 <<<"$RESP"; then
-    jq -r '"  error:   \(.error // "unknown")", "  message: \(.message // "")"' <<<"$RESP" >&2
+    jq -r '"  error:   \(.error // "unknown")", "  message: \(.message_en // .message // "")"' <<<"$RESP" >&2
+    jq -r 'if .reason then "  reason:  \(.reason)" else empty end' <<<"$RESP" >&2
+    jq -r 'if .detail then "  detail:  \(.detail)" else empty end' <<<"$RESP" >&2
     jq -r 'if .fields then "  fields:  \(.fields | join(", "))" else empty end' <<<"$RESP" >&2
     jq -r 'if .items then (.items[] | select(.ok == false) | "  missing: \(.label) (\(.key))") else empty end' <<<"$RESP" >&2
     jq -r 'if .retry_in then "  retry in \(.retry_in) s" else empty end' <<<"$RESP" >&2
@@ -119,7 +122,7 @@ step() { printf '\n== %s\n' "$1"; }
 # 1. Account -------------------------------------------------------------
 step "1. Read the account"
 api GET /account || fail "GET /account"
-jq -r '"  email: \(.account.email)  currency: \(.account.currency)  tier: \(.account.tier_name // "none")",
+jq -r '"  email: \(.account.email)  currency: \(.account.currency)  tier: \(.account.tier_name // "none")  phone verified: \(.account.phone_verified)",
        (.wallets[] | "  wallet \(.currency): \(.balance_minor) (minor units)\(if .active then ", active" else "" end)")' <<<"$RESP"
 
 # 2. Project -------------------------------------------------------------
@@ -247,7 +250,7 @@ if [ -n "$SEND_TO" ]; then
   otp_api POST /otp/send "$BODY" || fail "POST /otp/send"
   REQUEST_ID="$(jq -r '.request_id' <<<"$RESP")"
   jq -r '"  request_id: \(.request_id)  status: \(.status // "sent")  expires_in: \(.expires_in) s",
-         "  cost: \(.cost // 0) \(.currency // "")\(if .free then " (free pack)" else "" end)"' <<<"$RESP"
+         "  cost: \(.cost // 0) \(.currency // "")"' <<<"$RESP"
 
   step "9. Verify the code"
   if [ ! -t 0 ]; then

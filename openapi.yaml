@@ -17,8 +17,15 @@ info:
     Conventions
 
     * Request bodies are JSON (`Content-Type: application/json`, UTF-8). Responses are JSON.
-    * Success: `{"ok": true, …}`. Error: `{"ok": false, "error": "<code>", "message": "<English text>", …}`.
-      Handle errors by `error`; `message` may change.
+    * Success: `{"ok": true, …}`. Error: `{"ok": false, "error": "<code>", "message": "<text>", …}`.
+    * Branch on the machine code `error` (plus `reason` when present). Use `message` only for logs; its wording and
+      language may change. Account API and `/pricing`: English. OTP API: authentication, method, rate-limit, JSON-body,
+      phone-number and `sandbox` checks answer in English; errors from sending, verifying or looking up a code
+      (for example `insufficient_balance`, `quota_exceeded`, `send_failed`, `unavailable`, `wrong_code`, `expired`,
+      `not_found`, `invalid_channel`, `invalid_callback_url`) answer in Vietnamese.
+    * English text for your users: `message_en` (OTP API: 402 `top_up_required` / `free_pack_ended`, 429 quota on the
+      FREE plan, always next to `message_vi`) or `detail` (Account API, some project errors such as 403
+      `phone_not_verified`). When neither is present, show your own text for the `error` code.
     * Timestamps are Unix seconds (UTC). Money is an integer in the minor unit of the wallet currency
       (for example cents) together with a `currency` field.
     * Call the API from your server only. Never ship an account token or an API secret in a mobile app,
@@ -57,7 +64,7 @@ paths:
       tags: [Account]
       operationId: get_account
       summary: Get the account
-      description: Account profile, wallets, free pack and quota usage.
+      description: Account profile, wallets, free pack (`null` when the account has no free OTP pack) and quota usage.
       security: [{ accountToken: [] }]
       responses:
         "200":
@@ -94,8 +101,8 @@ paths:
                   created_at: 1795440377
                 wallets:
                   - { currency: USD, active: true, balance_minor: 1250, balance_main_minor: 1200, balance_bonus_minor: 50 }
-                free_pack: { total: 100, left: 100, expires_at: null, active: true }
-                quota: { today_used: 0, month_used: 0, month_quota: 0 }
+                free_pack: null
+                quota: { today_used: 0, month_used: 0, month_quota: 100 }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/AccountNotActive" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -136,6 +143,103 @@ paths:
                 account: { id: 12, code: DEV-7K3M9Q, email: you@example.com, full_name: Jane Doe, phone: "+15550100", email_verified: true, phone_verified: true, currency: USD, tier: 1, tier_name: FREE, created_at: 1795440377 }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidInput" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /account/phone/otp:
+    post:
+      tags: [Account]
+      operationId: send_phone_code
+      summary: Send a code to the account phone number
+      description: |
+        Sends a 6-digit code to the phone number of the account. Verify your phone number before creating a project:
+        send the code to `POST /account/phone/verify`. No request body.
+      security: [{ accountToken: [] }]
+      responses:
+        "200":
+          description: Code sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, phone, channel, retry_in]
+                properties:
+                  ok: { const: true }
+                  phone: { type: string, description: Masked phone number of the account. }
+                  channel: { type: string, description: Channel that carried the code. }
+                  retry_in: { type: integer, description: Seconds to wait before requesting a new code. }
+              example: { ok: true, phone: "+849*****678", channel: zalo, retry_in: 60 }
+        "400":
+          description: The account phone number is not valid (`invalid_phone`); update it in the eOTP portal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: invalid_phone, message: The account phone number is not valid. Update it in the eOTP portal. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/AccountNotActive" }
+        "409":
+          description: "`already_verified`, `phone_exists` (verified by another account) or `phone_verify_disabled`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: already_verified, message: The account phone number is already verified. }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /account/phone/verify:
+    post:
+      tags: [Account]
+      operationId: verify_phone
+      summary: Verify the account phone number
+      description: Submit the code sent by `POST /account/phone/otp`. A phone number that is already verified also returns 200.
+      security: [{ accountToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: "^[0-9]{6}$" }
+            example: { code: "123456" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, phone_verified]
+                properties:
+                  ok: { const: true }
+                  phone_verified: { const: true }
+              example: { ok: true, phone_verified: true }
+        "400":
+          description: Wrong code (`wrong_code`, with `attempts_left`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: wrong_code, message: The code is not correct., attempts_left: 4 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No active code for the current phone number (`not_found`); request one with `POST /account/phone/otp`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: not_found, message: No active code for the current phone number. Request one with POST /account/phone/otp. }
+        "409":
+          description: The phone number is already verified by another account (`phone_exists`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: phone_exists, message: This phone number is already verified by another account. }
+        "410":
+          description: The code has expired (`expired`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: expired, message: The code has expired. Request a new one with POST /account/phone/otp. }
         "422": { $ref: "#/components/responses/InvalidInput" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
@@ -614,6 +718,8 @@ paths:
       description: |
         Web projects send `domain`; app projects (`android` | `ios`) send `store_url` instead (the developer
         website is read from the store page). Unknown keys are ignored. Requires a verified email and phone.
+        Without a verified phone number the call returns `403 phone_not_verified` with `reason` = `project_create`
+        and `detail`: verify it with `POST /account/phone/otp`, then `POST /account/phone/verify`.
       security: [{ accountToken: [] }]
       requestBody:
         required: true
@@ -648,7 +754,17 @@ paths:
                 project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: draft, tier: 0, tier_name: null, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: false, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440000, submitted_at: null }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/AccountNotActive" }
+        "403":
+          description: Account not active (`account_not_active`), or email / phone not verified (`email_not_verified`, `phone_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                ok: false
+                error: phone_not_verified
+                message: "Verify the account phone number first: POST /account/phone/otp, then POST /account/phone/verify."
+                reason: project_create
+                detail: "Verify your phone number before creating a project: POST /api/v1/account/phone/otp, then POST /api/v1/account/phone/verify."
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidInput" }
 
@@ -1330,7 +1446,30 @@ paths:
         "401": { $ref: "#/components/responses/OtpUnauthorized" }
         "402": { $ref: "#/components/responses/InsufficientBalance" }
         "403": { $ref: "#/components/responses/ProjectNotActive" }
-        "429": { $ref: "#/components/responses/RateLimited" }
+        "429":
+          description: |
+            `quota_exceeded` (monthly plan quota, UTC month) or `daily_quota_exceeded` (daily plan quota; `retry_after`,
+            `Retry-After` header). On the FREE plan both also carry `message_en` / `message_vi`. `daily_quota_exceeded`
+            with `reason` = `sandbox_limit`: today's sandbox sends are used up. Sandbox sends do not count toward plan quotas.
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                free_month:
+                  value:
+                    ok: false
+                    error: quota_exceeded
+                    message: "Gói FREE gửi thật tối đa 100 OTP / tháng và 20 OTP / ngày. Xác nhận tích hợp SDK hoặc Iframe để lên DEVELOPER."
+                    month_used: 100
+                    month_quota: 100
+                    scope: account
+                    pool_tier: 1
+                    message_vi: "Gói FREE gửi thật tối đa 100 OTP / tháng và 20 OTP / ngày. Xác nhận tích hợp SDK hoặc Iframe để lên DEVELOPER."
+                    message_en: "The FREE plan sends up to 100 real OTPs / month and 20 / day. Confirm your SDK or Iframe integration to move up to DEVELOPER."
+                sandbox_limit:
+                  value: { ok: false, error: daily_quota_exceeded, message: "This project has used today's sandbox sends. Please try again tomorrow.", reason: sandbox_limit, retry_after: 3600 }
         "502": { $ref: "#/components/responses/SendFailed" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
@@ -1371,7 +1510,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-              example: { ok: false, error: wrong_code, message: The code is not correct., attempts_left: 4 }
+              example: { ok: false, error: wrong_code, message: "Mã chưa đúng. Bạn còn 4 lần thử.", attempts_left: 4 }
         "401": { $ref: "#/components/responses/OtpUnauthorized" }
         "403": { $ref: "#/components/responses/ProjectNotActive" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1380,7 +1519,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-              example: { ok: false, error: expired, message: The code has expired. Send a new code. }
+              example: { ok: false, error: expired, message: "Mã đã hết hạn. Bạn vui lòng gửi mã mới." }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /otp/status:
@@ -1621,17 +1760,33 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { ok: false, error: invalid_phone, message: The phone number is not valid., reason: too_short }
     InsufficientBalance:
-      description: Wallet balance is too low for this message (`insufficient_balance`); top up in the eOTP portal
+      description: |
+        Wallet balance is too low for this message (`insufficient_balance`); top up in the eOTP portal.
+        `reason` = `top_up_required`: FREE plan without a free OTP pack; top up to send real OTPs, or add `"sandbox": true` to test
+        (with `message_en` / `message_vi`). `reason` = `free_pack_ended`: the free OTP pack is used up or expired (`free_ended`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { ok: false, error: insufficient_balance, message: Insufficient balance., currency: USD, balance: 2, cost: 5 }
+          examples:
+            wallet:
+              value: { ok: false, error: insufficient_balance, message: "Số dư ví không đủ để gửi tin này. Bạn nạp thêm tiền rồi gửi lại.", currency: USD, balance: 2, cost: 5 }
+            top_up_required:
+              value:
+                ok: false
+                error: insufficient_balance
+                message: 'Ví không đủ tiền để gửi OTP thật. Nạp ví để gửi; muốn thử tích hợp thì thêm "sandbox": true (không gửi tin thật, không trừ ví).'
+                currency: USD
+                balance: 0
+                cost: 5
+                reason: top_up_required
+                message_vi: 'Ví không đủ tiền để gửi OTP thật. Nạp ví để gửi; muốn thử tích hợp thì thêm "sandbox": true (không gửi tin thật, không trừ ví).'
+                message_en: 'Your wallet balance is too low to send a real OTP. Top up to send, or add "sandbox": true to test your integration (nothing is sent, nothing is charged).'
     SendFailed:
       description: The carrier or Zalo did not accept the message (`send_failed`); no charge
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { ok: false, error: send_failed, message: The message could not be delivered to this number. }
+          example: { ok: false, error: send_failed, message: "Chưa gửi được mã tới số này. Bạn kiểm tra số hoặc thử kênh khác." }
 
   schemas:
     Error:
@@ -1640,7 +1795,12 @@ components:
       properties:
         ok: { const: false }
         error: { type: string, description: Machine-readable error code. }
-        message: { type: string, description: Human-readable English text; may change. }
+        message:
+          type: string
+          description: >-
+            Human-readable text for logs; wording and language may change. English on the Account API, `/pricing` and the
+            OTP API's authentication / input checks; Vietnamese for OTP send / verify / status errors. Do not branch on it
+            or show it to end users: use `error` (+ `reason`) and `message_en` / `detail`.
         fields: { type: array, items: { type: string }, description: Invalid input fields. }
         codes: { type: object, additionalProperties: { type: string }, description: Per-field codes when available. }
         items:
@@ -1651,9 +1811,14 @@ components:
         status: { type: string }
         tier: { type: integer }
         required_tier: { type: integer }
-        reason: { type: string }
-        detail: { type: string }
+        reason:
+          type: string
+          description: "Extra cause for some codes, for example `top_up_required` / `free_pack_ended` (402), `sandbox_limit` (429), `project_create` (403 `phone_not_verified`)."
+        detail: { type: string, description: "Account API: English explanation for some project errors (for example 403 `phone_not_verified`)." }
         attempts_left: { type: integer }
+        message_en: { type: string, description: "OTP API: English text for the end user (402 `top_up_required` / `free_pack_ended`, 429 quota on the FREE plan)." }
+        message_vi: { type: string, description: "OTP API: Vietnamese text for the end user (same cases as `message_en`; `message` carries the same text)." }
+        free_ended: { type: string, enum: [used_up, expired], description: "With `reason` = `free_pack_ended`." }
       additionalProperties: true
 
     Paging:
@@ -1692,7 +1857,7 @@ components:
 
     FreePack:
       type: object
-      description: One-time free OTP pack.
+      description: One-time free OTP pack of an account that already started one; `null` (in place of this object) when the account has no free OTP pack.
       properties:
         total: { type: integer }
         left: { type: integer }
@@ -2016,8 +2181,8 @@ components:
         month_used: { type: integer }
         month_quota: { type: [integer, "null"] }
         today_used: { type: integer }
-        free_total: { type: [integer, "null"] }
-        free_left: { type: [integer, "null"] }
+        free_total: { type: [integer, "null"], description: null when the account has no free OTP pack. }
+        free_left: { type: [integer, "null"], description: null when the account has no free OTP pack. }
         free_expires_at: { type: [string, "null"], format: date-time }
         free_active: { type: boolean }
         currency: { type: string }
@@ -2046,10 +2211,14 @@ components:
               name: { type: string }
               monthly_quota: { type: [integer, "null"] }
               daily_quota: { type: [integer, "null"] }
-              free_mode: { type: string }
-              free_quota: { type: [integer, "null"] }
-              free_valid_days: { type: [integer, "null"] }
-              billing_after_free: { type: [string, "null"] }
+              free_mode:
+                type: string
+                enum: [one_time, monthly, none]
+                description: "FREE plan (tier 1) only. `none` = free sandbox, every real send is charged to the wallet, `monthly_quota` / `daily_quota` cap real sends."
+              free_quota: { type: [integer, "null"], description: "Free OTPs in the pack; 0 when `free_mode` = `none`." }
+              free_valid_days: { type: [integer, "null"], description: "Days the free pack lasts; null when `free_mode` = `none`." }
+              billing_after_free: { type: [string, "null"], description: "`wallet` when `free_mode` is `one_time` or `none`." }
+              sandbox: { type: boolean, description: "Present (true) when `free_mode` = `none`: the FREE plan comes with a free sandbox." }
         topup_packages:
           type: array
           items:

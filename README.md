@@ -51,10 +51,20 @@ JSON="Content-Type: application/json"
 
 ```bash
 curl -s "$BASE/account" -H "$AUTH"
-# {"ok":true,"account":{"id":12,"email":"you@example.com",...},"wallets":[...],...}
+# {"ok":true,"account":{"id":12,"email":"you@example.com","phone_verified":false,...},"wallets":[...],"free_pack":null,...}
 ```
 
-**2. Create a project** (`web` with `domain`, or `android` / `ios` with `store_url`). The description should say what your product is and how it uses OTP (50 to 5000 characters).
+**2. Verify your phone number.** Verify your phone number before creating a project. eOTP sends a 6-digit code to the phone number of your account; send that code to `/account/phone/verify`. Skip this step when `account.phone_verified` is already `true`.
+
+```bash
+curl -s -X POST "$BASE/account/phone/otp" -H "$AUTH"
+# {"ok":true,"phone":"+849*****678","channel":"zalo","retry_in":60}
+
+curl -s -X POST "$BASE/account/phone/verify" -H "$AUTH" -H "$JSON" -d '{"code":"123456"}'
+# {"ok":true,"phone_verified":true}
+```
+
+**3. Create a project** (`web` with `domain`, or `android` / `ios` with `store_url`). The description should say what your product is and how it uses OTP (50 to 5000 characters).
 
 ```bash
 curl -s -X POST "$BASE/account/projects" -H "$AUTH" -H "$JSON" -d '{
@@ -66,18 +76,19 @@ curl -s -X POST "$BASE/account/projects" -H "$AUTH" -H "$JSON" -d '{
   "terms_url": "https://example.com/terms"
 }'
 # {"ok":true,"project":{"id":12,"code":"PRJ-7K3M9Q","status":"draft",...}}
+# Phone number not verified yet: 403 {"ok":false,"error":"phone_not_verified","reason":"project_create","detail":"Verify your phone number before creating a project: POST /api/v1/account/phone/otp, then POST /api/v1/account/phone/verify.",...}
 ```
 
 Use either the numeric `id` or the `code` as `{ref}` in the next calls.
 
-**3. Set the policy links** (optional if you sent them at creation; only in `draft` or `rejected`)
+**4. Set the policy links** (optional if you sent them at creation; only in `draft` or `rejected`)
 
 ```bash
 curl -s -X PUT "$BASE/account/projects/PRJ-7K3M9Q/policy" -H "$AUTH" -H "$JSON" \
   -d '{"privacy_url":"https://example.com/privacy","terms_url":"https://example.com/terms"}'
 ```
 
-**4. Prove you own the domain.** Read the instructions, then publish either the DNS TXT record or the file.
+**5. Prove you own the domain.** Read the instructions, then publish either the DNS TXT record or the file.
 
 ```bash
 curl -s "$BASE/account/projects/PRJ-7K3M9Q/verification" -H "$AUTH"
@@ -89,7 +100,7 @@ curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/verify" -H "$AUTH"
 # Not found yet: "verified":false with "detail" and "retry_in" (seconds before the next check)
 ```
 
-**5. Submit for review.** By default the automatic review runs right away (the call can take 25 to 45 seconds). Send `{"wait": false}` to return immediately and read the result later.
+**6. Submit for review.** By default the automatic review runs right away (the call can take 25 to 45 seconds). Send `{"wait": false}` to return immediately and read the result later.
 
 ```bash
 curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/submit" -H "$AUTH" -H "$JSON" -d '{"wait":true}'
@@ -97,7 +108,7 @@ curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/submit" -H "$AUTH" -H "$JSON"
 # Missing requirements: 409 {"error":"requirements","items":[{"key":"ownership","ok":false,"label":"Verify domain ownership"}]}
 ```
 
-**6. Read the result**
+**7. Read the result**
 
 ```bash
 curl -s "$BASE/account/projects/PRJ-7K3M9Q" -H "$AUTH"
@@ -105,14 +116,14 @@ curl -s "$BASE/account/projects/PRJ-7K3M9Q" -H "$AUTH"
 # "review":{"status":"rejected","reasons":["Missing pricing page"],...}
 ```
 
-**7. Resubmit after a rejection.** Send only what you changed; `wait` works as in submit. Submit and resubmit share a limit of 3 per 24 hours per project.
+**8. Resubmit after a rejection.** Send only what you changed; `wait` works as in submit. Submit and resubmit share a limit of 3 per 24 hours per project.
 
 ```bash
 curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/resubmit" -H "$AUTH" -H "$JSON" \
   -d '{"description":"Online store for handmade goods. Customers receive a one-time code at sign up and at checkout. Pricing: https://example.com/pricing"}'
 ```
 
-**8. Get the project API key and API secret** (approved projects). The secret is returned only in this response. If the project already has a key, this call issues a **new secret** and the previous secret stops working immediately.
+**9. Get the project API key and API secret** (approved projects). The secret is returned only in this response. If the project already has a key, this call issues a **new secret** and the previous secret stops working immediately.
 
 ```bash
 curl -s -X POST "$BASE/account/projects/PRJ-7K3M9Q/api_credentials" -H "$AUTH"
@@ -122,16 +133,24 @@ export EOTP_API_KEY='eo_live_XXXXXXXXXXXXXXXX'
 export EOTP_API_SECRET='eo_sec_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX'
 ```
 
-**9. Send your first OTP.** Use an E.164 phone number.
+**10. Send your first OTP.** Use an E.164 phone number. Add "sandbox": true to your request to test: nothing is sent, nothing is charged. Top up your wallet when you want to send real OTPs.
 
 ```bash
+# Sandbox: the code comes back in sandbox_code
+curl -s -X POST "$BASE/otp/send" \
+  -H "X-Api-Key: $EOTP_API_KEY" -H "X-Api-Secret: $EOTP_API_SECRET" -H "$JSON" \
+  -d '{"phone":"+15550100","sandbox":true}'
+# {"ok":true,"request_id":"…","status":"sent","cost":0,"currency":"USD","sandbox":true,"sandbox_code":"482913",...}
+
+# Real OTP: charged to your wallet
 curl -s -X POST "$BASE/otp/send" \
   -H "X-Api-Key: $EOTP_API_KEY" -H "X-Api-Secret: $EOTP_API_SECRET" -H "$JSON" \
   -d '{"phone":"+15550100"}'
 # {"ok":true,"request_id":"3f9a1c0e8b7d4a26b5e0c9d18f2a7b64","status":"queued","expires_in":300,"cost":5,"currency":"USD",...}
+# Wallet balance too low: 402 {"ok":false,"error":"insufficient_balance","reason":"top_up_required","message_en":"Your wallet balance is too low to send a real OTP. Top up to send, or add \"sandbox\": true to test your integration (nothing is sent, nothing is charged).","currency":"USD","balance":0,"cost":5,...}
 ```
 
-**10. Verify the code the user entered**
+**11. Verify the code the user entered**
 
 ```bash
 curl -s -X POST "$BASE/otp/verify" \
@@ -161,7 +180,9 @@ All account endpoints use `Authorization: Bearer eo_acct_…`. `{ref}` is a proj
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/account` | Account profile, wallets, free pack and quota usage |
+| GET | `/account` | Account profile, wallets, free pack (`null` when the account has none) and quota usage |
+| POST | `/account/phone/otp` | Send a 6-digit code to the account phone number |
+| POST | `/account/phone/verify` | Verify the account phone number with that code (`code`) |
 | PATCH | `/account` | Change `full_name` (email, phone and password are changed in the portal) |
 | PUT | `/account/currency` | Choose the active wallet currency |
 | POST | `/account/tier3_requests` | Request the UNLIMITED plan |
@@ -182,7 +203,7 @@ All account endpoints use `Authorization: Bearer eo_acct_…`. `{ref}` is a proj
 | Method | Path | Description |
 |---|---|---|
 | GET | `/account/projects` | List projects |
-| POST | `/account/projects` | Create a project (draft) |
+| POST | `/account/projects` | Create a project (draft; needs a verified phone number) |
 | GET | `/account/projects/{ref}` | Project with requirements, review, verification, settings and usage |
 | POST | `/account/projects/{ref}/submit` | Submit a draft for review (`wait`) |
 | POST | `/account/projects/{ref}/resubmit` | Resubmit a rejected project |
@@ -248,10 +269,23 @@ curl -s -X POST "$BASE/otp/send" \
 
 Each project has a daily number of sandbox sends; when it is used up the API returns `429 daily_quota_exceeded` with `"reason": "sandbox_limit"` and `retry_after`. Request logs filter them with `sandbox=all|only|exclude`. Full flow: `bash examples/sandbox.sh --channel voice_then_sms --result fallback`.
 
+### FREE plan
+
+Free sandbox · real sends charged to your wallet per message · up to 100 OTPs / month, 20 OTPs / day
+
+- Real sends with a low wallet balance return 402 `insufficient_balance`; top up to send. The response carries `"reason": "top_up_required"`; add `"sandbox": true` to keep testing at no cost.
+- The FREE plan sends up to 100 real OTPs / month and 20 / day. Confirm your SDK or Iframe integration to move up to DEVELOPER. Past the quota, real sends return `429 quota_exceeded` (month, resets at 00:00 UTC on the 1st) or `429 daily_quota_exceeded` (day) with `message_en` / `message_vi`. Sandbox sends do not count.
+- `free_pack` in `GET /account` and `free_total` / `free_left` in `GET /project` are `null` when the account has no free OTP pack. A free pack that already started stays until it is used up or expires; after that, `402 insufficient_balance` carries `"reason": "free_pack_ended"` and `free_ended` (`used_up` or `expired`).
+- The current FREE values are in `tiers["1"]` of `GET /api/v1/pricing`: `free_mode` = `none`, `sandbox` = `true`, `monthly_quota`, `daily_quota`.
+
 ## Conventions
 
 - Request bodies are JSON (`Content-Type: application/json`). Responses are JSON.
-- Success: `{"ok": true, ...}`. Error: `{"ok": false, "error": "<code>", "message": "<English text>", ...}`. Handle errors by `error`; `message` may change.
+- Success: `{"ok": true, ...}`. Error: `{"ok": false, "error": "<code>", "message": "<text>", ...}`.
+- Branch on the machine code `error` (plus `reason` when present). Use `message` only for logs; its wording and language may change:
+  - Account API (`/account…`) and `/pricing`: `message` is English.
+  - OTP API (`/otp/*`, `/project`): authentication, method, rate-limit, JSON-body, phone-number and `sandbox` checks answer in English; errors from sending, verifying or looking up a code (for example `insufficient_balance`, `quota_exceeded`, `send_failed`, `unavailable`, `wrong_code`, `expired`, `not_found`, `invalid_channel`, `invalid_callback_url`) answer in Vietnamese.
+- English text to show your users: `message_en` (OTP API: 402 `top_up_required` / `free_pack_ended`, 429 quota on the FREE plan, always next to `message_vi`) or `detail` (Account API, some project errors such as 403 `phone_not_verified`). When neither is present, show your own text for the `error` code.
 - Timestamps are Unix seconds (UTC).
 - Money is an integer in the minor unit of the wallet currency (for example cents), always with a `currency` field. Each currency is a separate wallet.
 - Prices and plan quotas change over time: read them from `GET /api/v1/pricing` or the pricing page instead of hard-coding them.
@@ -266,7 +300,9 @@ Each project has a daily number of sandbox sends; when it is used up the API ret
 | 400 | `invalid_email`, `invalid_role` | Invalid member email or role |
 | 401 | `invalid_token` | Account token missing, invalid, revoked or regenerated |
 | 403 | `account_not_active` | The account is locked or deleted |
-| 403 | `email_not_verified`, `phone_not_verified` | Verify the account email / phone in the portal first |
+| 400 | `wrong_code` | Wrong phone verification code; see `attempts_left` |
+| 403 | `email_not_verified` | Verify the account email in the portal first |
+| 403 | `phone_not_verified` | Verify the account phone number first (`POST /account/phone/otp`, then `POST /account/phone/verify`); needed before creating a project, see `detail` |
 | 403 | `topup_not_allowed` | Top-ups are made in the eOTP portal |
 | 403 | `project_locked` | The project was locked by eOTP |
 | 403 | `forbidden` | Not allowed for this account (see `required_tier`) |
@@ -278,9 +314,11 @@ Each project has a daily number of sandbox sends; when it is used up the API ret
 | 409 | `duplicate_project`, `identifier_blocked`, `already_claimed`, `claimed_by_other`, `project_limit` | The website or app cannot be registered as requested |
 | 409 | `domain_locked`, `no_domain`, `no_key` | Domain or key state does not allow the action |
 | 409 | `self_invite`, `already_member`, `already_pending` | Member or request already exists |
+| 409 | `already_verified`, `phone_exists`, `phone_verify_disabled` | Phone number already verified, verified by another account, or phone verification is turned off |
+| 410 | `expired` | The phone verification code expired; request a new one |
 | 422 | `invalid_input` | Invalid fields; see `fields` |
 | 422 | `store_domain_not_found`, `invalid_style`, `style_disabled`, `invalid_mode`, `not_web` | Invalid value for this project |
-| 429 | `too_many_submits`, `too_many`, `too_fast`, `invite_limited`, `rate_limited`, `auth_rate_limited` | Retry after `retry_in` seconds |
+| 429 | `too_many_submits`, `too_many`, `too_fast`, `invite_limited`, `rate_limited`, `auth_rate_limited`, `phone_limit`, `ip_limit`, `too_many_attempts` | Retry after `retry_in` seconds |
 | 500 | `server_error` | Server error; retry later |
 | 503 | `rate_limit_unavailable` | Temporarily unavailable; retry shortly |
 
@@ -294,12 +332,12 @@ Each project has a daily number of sandbox sends; when it is used up the API ret
 | 400 | `bad_request` | Body is not valid JSON, or `sandbox` / `sandbox_result` has the wrong type |
 | 400 | `wrong_code` | Wrong code; see `attempts_left` |
 | 401 | `invalid_api_key`, `invalid_api_secret`, `legacy_auth_expired` | Check `X-Api-Key` and `X-Api-Secret` |
-| 402 | `insufficient_balance` | Wallet balance too low; top up in the portal |
+| 402 | `insufficient_balance` | Wallet balance too low; top up in the portal. `"reason": "top_up_required"`: FREE plan without a free pack, or add `"sandbox": true` to test; `"reason": "free_pack_ended"`: the free pack is used up or expired (`free_ended`) |
 | 403 | `project_not_active` | Project not approved, rejected, suspended or account locked |
 | 404 | `not_found` | `request_id` unknown or from another project |
 | 410 | `expired` | Code expired or already used; send a new one |
 | 429 | `too_many_attempts` | 5 wrong attempts; send a new code |
-| 429 | `quota_exceeded`, `daily_quota_exceeded` | Plan quota reached; with `"reason": "sandbox_limit"`: today's sandbox sends are used up (see `retry_after`) |
+| 429 | `quota_exceeded`, `daily_quota_exceeded` | Plan quota reached, FREE included (see `message_en`); with `"reason": "sandbox_limit"`: today's sandbox sends are used up (see `retry_after`) |
 | 502 | `send_failed` | The carrier or Zalo did not accept the message; no charge |
 | 503 | `unavailable` | Sending service temporarily unavailable |
 
