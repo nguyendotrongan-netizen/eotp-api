@@ -24,7 +24,7 @@ info:
       (for example `insufficient_balance`, `quota_exceeded`, `send_failed`, `unavailable`, `wrong_code`, `expired`,
       `not_found`, `invalid_channel`, `invalid_callback_url`) answer in Vietnamese.
     * English text for your users: `message_en` (OTP API: 402 `top_up_required` / `free_pack_ended`, 429 quota on the
-      FREE plan, always next to `message_vi`) or `detail` (Account API, some project errors such as 403
+      TESTER plan, always next to `message_vi`) or `detail` (Account API, some project errors such as 403
       `phone_not_verified`). When neither is present, show your own text for the `error` code.
     * Timestamps are Unix seconds (UTC). Money is an integer in the minor unit of the wallet currency
       (for example cents) together with a `currency` field.
@@ -97,7 +97,7 @@ paths:
                   phone_verified: true
                   currency: USD
                   tier: 1
-                  tier_name: FREE
+                  tier_name: TESTER
                   created_at: 1795440377
                 wallets:
                   - { currency: USD, active: true, balance_minor: 1250, balance_main_minor: 1200, balance_bonus_minor: 50 }
@@ -140,7 +140,7 @@ paths:
                   account: { $ref: "#/components/schemas/Account" }
               example:
                 ok: true
-                account: { id: 12, code: DEV-7K3M9Q, email: you@example.com, full_name: Jane Doe, phone: "+15550100", email_verified: true, phone_verified: true, currency: USD, tier: 1, tier_name: FREE, created_at: 1795440377 }
+                account: { id: 12, code: DEV-7K3M9Q, email: you@example.com, full_name: Jane Doe, phone: "+15550100", email_verified: true, phone_verified: true, currency: USD, tier: 1, tier_name: TESTER, created_at: 1795440377 }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/InvalidInput" }
@@ -483,6 +483,12 @@ paths:
                 ok: true
                 request: { id: 4, code: BIZ-4K7Q2M, status: pending, created_at: 1795440500 }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: "`forbidden` (with `required_tier`): reach the DEVELOPER plan (Tier 2) before requesting Tier 3."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: forbidden, required_tier: 2, message: Reach the DEVELOPER plan (Tier 2) before requesting Tier 3. }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidInput" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -879,7 +885,7 @@ paths:
               schema: { $ref: "#/components/schemas/SubmitResult" }
               example:
                 ok: true
-                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440300, submitted_at: 1795440300 }
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: TESTER, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: null, api_secret_hint: null, api_secret_created_at: null, created_at: 1795440000, updated_at: 1795440300, submitted_at: 1795440300 }
                 review: { ran: true, status: approved, reasons: [] }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ProjectForbidden" }
@@ -1091,7 +1097,7 @@ paths:
                   settings: { $ref: "#/components/schemas/ProjectSettings" }
               example:
                 ok: true
-                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: TESTER, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
                 settings: { default_channel: sms, otp_ttl: 600, otp_length: 6, otp_code_type: digits, country_iso: SG, popup_max_resend: 3 }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ProjectForbidden" }
@@ -1190,7 +1196,7 @@ paths:
               schema: { $ref: "#/components/schemas/ProjectResult" }
               example:
                 ok: true
-                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: TESTER, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ProjectForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1225,7 +1231,7 @@ paths:
                   embed: { $ref: "#/components/schemas/Embed" }
               example:
                 ok: true
-                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: TESTER, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
                 embed: { style: text, theme: light, size: 36 }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ProjectForbidden" }
@@ -1265,7 +1271,7 @@ paths:
                   integration_mode: { type: string, enum: [popup, button] }
               example:
                 ok: true
-                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: FREE, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
+                project: { id: 12, code: PRJ-7K3M9Q, name: Example Shop, type: web, status: approved, tier: 1, tier_name: TESTER, domain: example.com, store_url: null, description: Online store for handmade goods., privacy_url: "https://example.com/privacy", terms_url: "https://example.com/terms", locked: false, verified: true, test_mode: false, api_key: eo_live_XXXXXXXXXXXXXXXX, api_secret_hint: "eo_sec_XXXX…", api_secret_created_at: 1795440340, created_at: 1795440000, updated_at: 1795440340, submitted_at: 1795440100 }
                 integration_mode: button
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ProjectForbidden" }
@@ -1449,7 +1455,7 @@ paths:
         "429":
           description: |
             `quota_exceeded` (monthly plan quota, UTC month) or `daily_quota_exceeded` (daily plan quota; `retry_after`,
-            `Retry-After` header). On the FREE plan both also carry `message_en` / `message_vi`. `daily_quota_exceeded`
+            `Retry-After` header). On the TESTER plan both also carry `message_en` / `message_vi`. `daily_quota_exceeded`
             with `reason` = `sandbox_limit`: today's sandbox sends are used up. Sandbox sends do not count toward plan quotas.
           headers:
             Retry-After: { schema: { type: integer } }
@@ -1461,13 +1467,13 @@ paths:
                   value:
                     ok: false
                     error: quota_exceeded
-                    message: "Gói FREE gửi thật tối đa 100 OTP / tháng và 20 OTP / ngày. Xác nhận tích hợp SDK hoặc Iframe để lên DEVELOPER."
+                    message: "Gói TESTER gửi thật tối đa 100 OTP / tháng và 20 OTP / ngày. Xác nhận tích hợp SDK hoặc Iframe để lên DEVELOPER."
                     month_used: 100
                     month_quota: 100
                     scope: account
                     pool_tier: 1
-                    message_vi: "Gói FREE gửi thật tối đa 100 OTP / tháng và 20 OTP / ngày. Xác nhận tích hợp SDK hoặc Iframe để lên DEVELOPER."
-                    message_en: "The FREE plan sends up to 100 real OTPs / month and 20 / day. Confirm your SDK or Iframe integration to move up to DEVELOPER."
+                    message_vi: "Gói TESTER gửi thật tối đa 100 OTP / tháng và 20 OTP / ngày. Xác nhận tích hợp SDK hoặc Iframe để lên DEVELOPER."
+                    message_en: "The TESTER plan sends up to 100 real OTPs / month and 20 / day. Confirm your SDK or Iframe integration to move up to DEVELOPER."
                 sandbox_limit:
                   value: { ok: false, error: daily_quota_exceeded, message: "This project has used today's sandbox sends. Please try again tomorrow.", reason: sandbox_limit, retry_after: 3600 }
         "502": { $ref: "#/components/responses/SendFailed" }
@@ -1762,7 +1768,7 @@ components:
     InsufficientBalance:
       description: |
         Wallet balance is too low for this message (`insufficient_balance`); top up in the eOTP portal.
-        `reason` = `top_up_required`: FREE plan without a free OTP pack; top up to send real OTPs, or add `"sandbox": true` to test
+        `reason` = `top_up_required`: TESTER plan without a free OTP pack; top up to send real OTPs, or add `"sandbox": true` to test
         (with `message_en` / `message_vi`). `reason` = `free_pack_ended`: the free OTP pack is used up or expired (`free_ended`).
       content:
         application/json:
@@ -1816,7 +1822,7 @@ components:
           description: "Extra cause for some codes, for example `top_up_required` / `free_pack_ended` (402), `sandbox_limit` (429), `project_create` (403 `phone_not_verified`)."
         detail: { type: string, description: "Account API: English explanation for some project errors (for example 403 `phone_not_verified`)." }
         attempts_left: { type: integer }
-        message_en: { type: string, description: "OTP API: English text for the end user (402 `top_up_required` / `free_pack_ended`, 429 quota on the FREE plan)." }
+        message_en: { type: string, description: "OTP API: English text for the end user (402 `top_up_required` / `free_pack_ended`, 429 quota on the TESTER plan)." }
         message_vi: { type: string, description: "OTP API: Vietnamese text for the end user (same cases as `message_en`; `message` carries the same text)." }
         free_ended: { type: string, enum: [used_up, expired], description: "With `reason` = `free_pack_ended`." }
       additionalProperties: true
@@ -1842,7 +1848,7 @@ components:
         phone_verified: { type: boolean }
         currency: { type: string, description: Active wallet currency (ISO 4217). }
         tier: { type: integer, description: Highest plan among approved projects; 0 when none is approved. }
-        tier_name: { type: [string, "null"], enum: [FREE, DEVELOPER, UNLIMITED, BUSINESS, null] }
+        tier_name: { type: [string, "null"], enum: [TESTER, DEVELOPER, UNLIMITED, BUSINESS, null], description: "Compare plans by `tier` (number); `tier_name` is for display only." }
         created_at: { type: integer }
 
     Wallet:
@@ -2214,11 +2220,11 @@ components:
               free_mode:
                 type: string
                 enum: [one_time, monthly, none]
-                description: "FREE plan (tier 1) only. `none` = free sandbox, every real send is charged to the wallet, `monthly_quota` / `daily_quota` cap real sends."
+                description: "TESTER plan (tier 1) only. `none` = free sandbox, every real send is charged to the wallet, `monthly_quota` / `daily_quota` cap real sends."
               free_quota: { type: [integer, "null"], description: "Free OTPs in the pack; 0 when `free_mode` = `none`." }
               free_valid_days: { type: [integer, "null"], description: "Days the free pack lasts; null when `free_mode` = `none`." }
               billing_after_free: { type: [string, "null"], description: "`wallet` when `free_mode` is `one_time` or `none`." }
-              sandbox: { type: boolean, description: "Present (true) when `free_mode` = `none`: the FREE plan comes with a free sandbox." }
+              sandbox: { type: boolean, description: "Present (true) when `free_mode` = `none`: the TESTER plan comes with a free sandbox." }
         topup_packages:
           type: array
           items:

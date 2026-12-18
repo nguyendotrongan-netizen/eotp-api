@@ -269,14 +269,16 @@ curl -s -X POST "$BASE/otp/send" \
 
 Each project has a daily number of sandbox sends; when it is used up the API returns `429 daily_quota_exceeded` with `"reason": "sandbox_limit"` and `retry_after`. Request logs filter them with `sandbox=all|only|exclude`. Full flow: `bash examples/sandbox.sh --channel voice_then_sms --result fallback`.
 
-### FREE plan
+### TESTER plan
 
 Free sandbox · real sends charged to your wallet per message · up to 100 OTPs / month, 20 OTPs / day
 
 - Real sends with a low wallet balance return 402 `insufficient_balance`; top up to send. The response carries `"reason": "top_up_required"`; add `"sandbox": true` to keep testing at no cost.
-- The FREE plan sends up to 100 real OTPs / month and 20 / day. Confirm your SDK or Iframe integration to move up to DEVELOPER. Past the quota, real sends return `429 quota_exceeded` (month, resets at 00:00 UTC on the 1st) or `429 daily_quota_exceeded` (day) with `message_en` / `message_vi`. Sandbox sends do not count.
+- The TESTER plan sends up to 100 real OTPs / month and 20 / day. Confirm your SDK or Iframe integration to move up to DEVELOPER. Past the quota, real sends return `429 quota_exceeded` (month, resets at 00:00 UTC on the 1st) or `429 daily_quota_exceeded` (day) with `message_en` / `message_vi`. Sandbox sends do not count.
 - `free_pack` in `GET /account` and `free_total` / `free_left` in `GET /project` are `null` when the account has no free OTP pack. A free pack that already started stays until it is used up or expires; after that, `402 insufficient_balance` carries `"reason": "free_pack_ended"` and `free_ended` (`used_up` or `expired`).
-- The current FREE values are in `tiers["1"]` of `GET /api/v1/pricing`: `free_mode` = `none`, `sandbox` = `true`, `monthly_quota`, `daily_quota`.
+- The current TESTER values are in `tiers["1"]` of `GET /api/v1/pricing`: `free_mode` = `none`, `sandbox` = `true`, `monthly_quota`, `daily_quota`.
+- Compare plans by `tier` (number); `tier_name` is for display only.
+- 18/12/2026 — the FREE plan is renamed TESTER; `tier_name` / `tiers["1"].name` return `TESTER`; quotas and prices are unchanged.
 
 ## Conventions
 
@@ -285,7 +287,7 @@ Free sandbox · real sends charged to your wallet per message · up to 100 OTPs 
 - Branch on the machine code `error` (plus `reason` when present). Use `message` only for logs; its wording and language may change:
   - Account API (`/account…`) and `/pricing`: `message` is English.
   - OTP API (`/otp/*`, `/project`): authentication, method, rate-limit, JSON-body, phone-number and `sandbox` checks answer in English; errors from sending, verifying or looking up a code (for example `insufficient_balance`, `quota_exceeded`, `send_failed`, `unavailable`, `wrong_code`, `expired`, `not_found`, `invalid_channel`, `invalid_callback_url`) answer in Vietnamese.
-- English text to show your users: `message_en` (OTP API: 402 `top_up_required` / `free_pack_ended`, 429 quota on the FREE plan, always next to `message_vi`) or `detail` (Account API, some project errors such as 403 `phone_not_verified`). When neither is present, show your own text for the `error` code.
+- English text to show your users: `message_en` (OTP API: 402 `top_up_required` / `free_pack_ended`, 429 quota on the TESTER plan, always next to `message_vi`) or `detail` (Account API, some project errors such as 403 `phone_not_verified`). When neither is present, show your own text for the `error` code.
 - Timestamps are Unix seconds (UTC).
 - Money is an integer in the minor unit of the wallet currency (for example cents), always with a `currency` field. Each currency is a separate wallet.
 - Prices and plan quotas change over time: read them from `GET /api/v1/pricing` or the pricing page instead of hard-coding them.
@@ -332,12 +334,12 @@ Free sandbox · real sends charged to your wallet per message · up to 100 OTPs 
 | 400 | `bad_request` | Body is not valid JSON, or `sandbox` / `sandbox_result` has the wrong type |
 | 400 | `wrong_code` | Wrong code; see `attempts_left` |
 | 401 | `invalid_api_key`, `invalid_api_secret`, `legacy_auth_expired` | Check `X-Api-Key` and `X-Api-Secret` |
-| 402 | `insufficient_balance` | Wallet balance too low; top up in the portal. `"reason": "top_up_required"`: FREE plan without a free pack, or add `"sandbox": true` to test; `"reason": "free_pack_ended"`: the free pack is used up or expired (`free_ended`) |
+| 402 | `insufficient_balance` | Wallet balance too low; top up in the portal. `"reason": "top_up_required"`: TESTER plan without a free pack, or add `"sandbox": true` to test; `"reason": "free_pack_ended"`: the free pack is used up or expired (`free_ended`) |
 | 403 | `project_not_active` | Project not approved, rejected, suspended or account locked |
 | 404 | `not_found` | `request_id` unknown or from another project |
 | 410 | `expired` | Code expired or already used; send a new one |
 | 429 | `too_many_attempts` | 5 wrong attempts; send a new code |
-| 429 | `quota_exceeded`, `daily_quota_exceeded` | Plan quota reached, FREE included (see `message_en`); with `"reason": "sandbox_limit"`: today's sandbox sends are used up (see `retry_after`) |
+| 429 | `quota_exceeded`, `daily_quota_exceeded` | Plan quota reached, TESTER included (see `message_en`); with `"reason": "sandbox_limit"`: today's sandbox sends are used up (see `retry_after`) |
 | 502 | `send_failed` | The carrier or Zalo did not accept the message; no charge |
 | 503 | `unavailable` | Sending service temporarily unavailable |
 

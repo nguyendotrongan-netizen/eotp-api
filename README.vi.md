@@ -269,14 +269,16 @@ curl -s -X POST "$BASE/otp/send" \
 
 Mỗi dự án có một số lượt sandbox mỗi ngày; dùng hết thì API trả `429 daily_quota_exceeded` kèm `"reason": "sandbox_limit"` và `retry_after`. Nhật ký yêu cầu lọc bằng `sandbox=all|only|exclude`. Trọn luồng: `bash examples/sandbox.sh --channel voice_then_sms --result fallback`.
 
-### Gói FREE
+### Gói TESTER
 
 Sandbox miễn phí · gửi thật trừ ví theo tin · tối đa 100 OTP / tháng, 20 OTP / ngày
 
 - Gửi thật khi ví không đủ tiền sẽ trả 402 `insufficient_balance`; nạp ví để gửi. Phản hồi kèm `"reason": "top_up_required"`; thêm `"sandbox": true` để thử tiếp, không mất phí.
-- Gói FREE gửi thật tối đa 100 OTP / tháng và 20 OTP / ngày. Xác nhận tích hợp SDK hoặc Iframe để lên DEVELOPER. Chạm hạn mức thì lời gọi gửi thật trả `429 quota_exceeded` (tháng, tính lại lúc 00:00 UTC ngày 1) hoặc `429 daily_quota_exceeded` (ngày) kèm `message_en` / `message_vi`. Lượt sandbox không tính.
+- Gói TESTER gửi thật tối đa 100 OTP / tháng và 20 OTP / ngày. Xác nhận tích hợp SDK hoặc Iframe để lên DEVELOPER. Chạm hạn mức thì lời gọi gửi thật trả `429 quota_exceeded` (tháng, tính lại lúc 00:00 UTC ngày 1) hoặc `429 daily_quota_exceeded` (ngày) kèm `message_en` / `message_vi`. Lượt sandbox không tính.
 - `free_pack` ở `GET /account` và `free_total` / `free_left` ở `GET /project` là `null` khi tài khoản không có gói tặng. Gói tặng đã bắt đầu thì dùng tiếp tới khi hết tin hoặc hết hạn; sau đó `402 insufficient_balance` kèm `"reason": "free_pack_ended"` và `free_ended` (`used_up` hoặc `expired`).
-- Giá trị hiện tại của gói FREE nằm ở `tiers["1"]` của `GET /api/v1/pricing`: `free_mode` = `none`, `sandbox` = `true`, `monthly_quota`, `daily_quota`.
+- Giá trị hiện tại của gói TESTER nằm ở `tiers["1"]` của `GET /api/v1/pricing`: `free_mode` = `none`, `sandbox` = `true`, `monthly_quota`, `daily_quota`.
+- So sánh gói bằng `tier` (số); `tier_name` chỉ để hiển thị.
+- 18/12/2026 — gói FREE đổi tên thành TESTER; `tier_name` / `tiers["1"].name` trả `TESTER`; hạn mức và giá không đổi.
 
 ## Quy ước
 
@@ -285,7 +287,7 @@ Sandbox miễn phí · gửi thật trừ ví theo tin · tối đa 100 OTP / th
 - Rẽ nhánh theo mã máy `error` (và `reason` nếu có). `message` chỉ để ghi nhật ký; câu chữ và ngôn ngữ có thể đổi:
   - API tài khoản (`/account…`) và `/pricing`: `message` là tiếng Anh.
   - API OTP (`/otp/*`, `/project`): lỗi xác thực, phương thức, giới hạn tần suất, thân JSON, số điện thoại và `sandbox` trả tiếng Anh; lỗi khi gửi, kiểm hoặc tra mã (ví dụ `insufficient_balance`, `quota_exceeded`, `send_failed`, `unavailable`, `wrong_code`, `expired`, `not_found`, `invalid_channel`, `invalid_callback_url`) trả tiếng Việt.
-- Câu tiếng Anh để hiện cho người dùng: `message_en` (API OTP: 402 `top_up_required` / `free_pack_ended`, 429 hạn mức gói FREE, luôn đi cùng `message_vi`) hoặc `detail` (API tài khoản, một số lỗi dự án như 403 `phone_not_verified`). Không có hai trường này thì tự hiện câu của mình theo mã `error`.
+- Câu tiếng Anh để hiện cho người dùng: `message_en` (API OTP: 402 `top_up_required` / `free_pack_ended`, 429 hạn mức gói TESTER, luôn đi cùng `message_vi`) hoặc `detail` (API tài khoản, một số lỗi dự án như 403 `phone_not_verified`). Không có hai trường này thì tự hiện câu của mình theo mã `error`.
 - Mốc thời gian là Unix giây (UTC).
 - Tiền là số nguyên ở đơn vị nhỏ nhất của loại tiền trong ví (ví dụ cent), luôn kèm trường `currency`. Mỗi loại tiền là một ví riêng.
 - Giá và hạn mức gói thay đổi theo thời gian: đọc từ `GET /api/v1/pricing` hoặc trang giá thay vì viết cứng.
@@ -332,12 +334,12 @@ Sandbox miễn phí · gửi thật trừ ví theo tin · tối đa 100 OTP / th
 | 400 | `bad_request` | Thân không phải JSON hợp lệ, hoặc `sandbox` / `sandbox_result` sai kiểu |
 | 400 | `wrong_code` | Sai mã; xem `attempts_left` |
 | 401 | `invalid_api_key`, `invalid_api_secret`, `legacy_auth_expired` | Kiểm `X-Api-Key` và `X-Api-Secret` |
-| 402 | `insufficient_balance` | Số dư ví không đủ; nạp tiền trên cổng. `"reason": "top_up_required"`: gói FREE không có gói tặng, hoặc thêm `"sandbox": true` để thử; `"reason": "free_pack_ended"`: gói tặng đã hết tin hoặc hết hạn (`free_ended`) |
+| 402 | `insufficient_balance` | Số dư ví không đủ; nạp tiền trên cổng. `"reason": "top_up_required"`: gói TESTER không có gói tặng, hoặc thêm `"sandbox": true` để thử; `"reason": "free_pack_ended"`: gói tặng đã hết tin hoặc hết hạn (`free_ended`) |
 | 403 | `project_not_active` | Dự án chưa duyệt, bị từ chối, tạm ngưng hoặc tài khoản bị khoá |
 | 404 | `not_found` | `request_id` không có hoặc thuộc dự án khác |
 | 410 | `expired` | Mã hết hạn hoặc đã dùng; gửi mã mới |
 | 429 | `too_many_attempts` | Sai 5 lần; gửi mã mới |
-| 429 | `quota_exceeded`, `daily_quota_exceeded` | Đã dùng hết hạn mức gói, kể cả gói FREE (xem `message_vi`); kèm `"reason": "sandbox_limit"`: đã dùng hết lượt sandbox hôm nay (xem `retry_after`) |
+| 429 | `quota_exceeded`, `daily_quota_exceeded` | Đã dùng hết hạn mức gói, kể cả gói TESTER (xem `message_vi`); kèm `"reason": "sandbox_limit"`: đã dùng hết lượt sandbox hôm nay (xem `retry_after`) |
 | 502 | `send_failed` | Nhà mạng hoặc Zalo không nhận tin; không trừ tiền |
 | 503 | `unavailable` | Dịch vụ gửi tạm thời chưa sẵn sàng |
 
